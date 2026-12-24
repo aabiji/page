@@ -2,19 +2,20 @@ import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as FileSystem from 'expo-file-system/legacy';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, Pressable, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, BackHandler, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { LibraryScreen } from './src/screens/LibraryScreen';
 import { ReaderScreen } from './src/screens/ReaderScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { SetupScreen } from './src/screens/SetupScreen';
-import { loadBooksFolder, loadProgress, saveBooksFolder } from './src/storage';
+import { loadBookLocation, loadBooksFolder, loadProgress, saveBooksFolder } from './src/storage';
 import type { Book, Screen } from './src/types';
 
 export default function App() {
   const [screen, setScreen] = useState<Screen | null>(null);
   const [folderUri, setFolderUri] = useState<string | null>(null);
   const [readerPage, setReaderPage] = useState(1);
+  const [readerHref, setReaderHref] = useState<string | undefined>();
   const [refreshToken, setRefreshToken] = useState(0);
   const [busy, setBusy] = useState(false);
 
@@ -71,8 +72,9 @@ export default function App() {
 
   const openBook = async (book: Book) => {
     try {
-      const progress = await loadProgress();
-      setReaderPage(Math.max(1, Math.round(progress[book.uri] ?? 1)));
+      const [progress, location] = await Promise.all([loadProgress(), loadBookLocation(book.uri)]);
+      setReaderPage(Math.max(1, Math.round(location?.page ?? progress[book.uri] ?? 1)));
+      setReaderHref(location?.href);
       setScreen({ name: 'reader', book });
     } catch (error) {
       console.warn('Could not load reading progress.', error);
@@ -104,8 +106,9 @@ export default function App() {
         <ReaderScreen
           book={screen.book}
           initialPage={readerPage}
+          initialHref={readerHref}
           onBack={() => setScreen({ name: 'library' })}
-          onOutline={() => setScreen({ name: 'outline', book: screen.book })}
+          onOutline={(outline) => setScreen({ name: 'outline', book: screen.book, outline })}
           onSettings={() => setScreen({ name: 'readerSettings', book: screen.book })}
           onPageChange={setReaderPage}
         />
@@ -118,11 +121,30 @@ export default function App() {
             <Text style={styles.outlineTitle}>Contents</Text>
             <View style={styles.backButton} />
           </View>
-          <View style={styles.outlineEmpty}>
-            <MaterialCommunityIcons name="format-list-bulleted" size={28} color="#688476" />
-            <Text style={styles.outlineMessage}>Contents aren’t available yet</Text>
-            <Text style={styles.outlineHint}>The book outline will appear here when the reader is connected.</Text>
-          </View>
+          {screen.outline.length === 0 ? (
+            <View style={styles.outlineEmpty}>
+              <Text style={styles.outlineMessage}>No contents</Text>
+            </View>
+          ) : (
+            <FlatList
+              style={styles.outlineList}
+              data={screen.outline}
+              keyExtractor={(item, index) => `${item.href ?? item.title}-${index}`}
+              contentContainerStyle={styles.outlineContent}
+              renderItem={({ item, index }) => (
+                <Pressable
+                  style={[styles.outlineItem, { paddingLeft: 16 + item.level * 18 }]}
+                  onPress={() => {
+                    setReaderPage(1);
+                    setReaderHref(item.href);
+                    setScreen({ name: 'reader', book: screen.book });
+                  }}
+                >
+                  <Text style={styles.outlineItemText} numberOfLines={2}>{item.title}</Text>
+                </Pressable>
+              )}
+            />
+          )}
         </SafeAreaView>
       ) : screen.name === 'readerSettings' ? (
         <SafeAreaView style={styles.readerPage}>
@@ -152,7 +174,10 @@ const styles = StyleSheet.create({
   outlineTitle: { color: '#34433a', fontSize: 18, fontWeight: '600' },
   outlineEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 48, paddingBottom: 50 },
   outlineMessage: { color: '#34483e', fontSize: 17, fontWeight: '600', marginTop: 15 },
-  outlineHint: { color: '#89948d', fontSize: 14, lineHeight: 21, textAlign: 'center', marginTop: 8 },
+  outlineList: { flex: 1 },
+  outlineContent: { paddingHorizontal: 8 },
+  outlineItem: { minHeight: 52, justifyContent: 'center', borderBottomWidth: 1, borderBottomColor: '#ebece6', paddingRight: 16 },
+  outlineItemText: { color: '#34433a', fontSize: 15, lineHeight: 21 },
   missingFolder: { color: '#506057', fontSize: 15 },
   chooseAgain: { color: '#3f6555', fontSize: 15, fontWeight: '600', marginTop: 12 },
 });

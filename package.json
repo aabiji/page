@@ -16,9 +16,11 @@
     "expo-file-system": "~58.0.18",
     "expo-keep-awake": "~58.0.4",
     "expo-status-bar": "~58.0.6",
+    "fflate": "^0.8.4",
     "react": "19.3.0",
     "react-native": "0.88.2",
-    "react-native-safe-area-context": "~5.11.1"
+    "react-native-safe-area-context": "~5.11.1",
+    "react-native-webview": "^17.2.0"
   },
   "devDependencies": {
     "@types/react": "~19.3.4",

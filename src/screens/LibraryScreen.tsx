@@ -1,5 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
@@ -12,7 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { BookTile } from '../components/BookTile';
-import { deleteBook, listBooks, loadProgress } from '../storage';
+import { deleteBook, getCachedBooks, listBooks, loadBookCover, loadProgress } from '../storage';
 import type { Book } from '../types';
 import { READER_PAGE_COUNT } from '../types';
 
@@ -28,13 +28,31 @@ export function LibraryScreen({ folderUri, onSettings, onOpenBook, refreshToken 
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [pendingDelete, setPendingDelete] = useState<Book | null>(null);
+  const coverGeneration = useRef(0);
 
   const refresh = useCallback(async () => {
-    setLoading(true);
+    if (!getCachedBooks(folderUri)) setLoading(true);
     try {
       const [nextBooks, nextProgress] = await Promise.all([listBooks(folderUri), loadProgress()]);
       setBooks(nextBooks);
       setProgress(nextProgress);
+      setLoading(false);
+
+      const generation = ++coverGeneration.current;
+      setTimeout(() => {
+        void (async () => {
+          for (const book of nextBooks) {
+            if (generation !== coverGeneration.current) return;
+            if (book.format !== 'epub' || book.cover) continue;
+            const cover = await loadBookCover(book);
+            if (cover && generation === coverGeneration.current) {
+              setBooks((current) => current.map((item) =>
+                item.uri === book.uri ? { ...item, cover } : item,
+              ));
+            }
+          }
+        })();
+      });
     } catch (error) {
       Alert.alert('Could not open this folder', 'Check that Page still has access to the selected folder, then choose it again in Settings.');
       console.warn('Could not read the selected books folder.', error);
@@ -43,7 +61,15 @@ export function LibraryScreen({ folderUri, onSettings, onOpenBook, refreshToken 
     }
   }, [folderUri]);
 
-  useEffect(() => { void refresh(); }, [refresh, refreshToken]);
+  useEffect(() => {
+    const cachedBooks = getCachedBooks(folderUri);
+    if (cachedBooks) {
+      setBooks(cachedBooks);
+      setLoading(false);
+    }
+    void refresh();
+    return () => { coverGeneration.current += 1; };
+  }, [folderUri, refresh, refreshToken]);
 
   const confirmDelete = async () => {
     if (!pendingDelete) return;
@@ -61,10 +87,7 @@ export function LibraryScreen({ folderUri, onSettings, onOpenBook, refreshToken 
   return (
     <SafeAreaView style={styles.screen}>
       <View style={styles.header}>
-        <View>
-          <Text style={styles.eyebrow}>YOUR LIBRARY</Text>
-          <Text style={styles.heading}>Books</Text>
-        </View>
+        <Text style={styles.heading}>Books</Text>
         <Pressable accessibilityLabel="Settings" accessibilityRole="button" onPress={onSettings} style={styles.settingsButton}>
           <MaterialCommunityIcons name="cog-outline" size={23} color="#3c5147" />
         </Pressable>
@@ -73,9 +96,7 @@ export function LibraryScreen({ folderUri, onSettings, onOpenBook, refreshToken 
         <View style={styles.center}><ActivityIndicator color="#3f6555" /></View>
       ) : books.length === 0 ? (
         <View style={styles.empty}>
-          <View style={styles.emptyIcon}><MaterialCommunityIcons name="book-open-page-variant-outline" size={30} color="#688476" /></View>
-          <Text style={styles.emptyTitle}>A little room for a good story</Text>
-          <Text style={styles.emptyText}>Add EPUB, MOBI, or PDF files to your selected folder and they’ll appear here.</Text>
+          <Text style={styles.emptyTitle}>No books found</Text>
         </View>
       ) : (
         <FlatList

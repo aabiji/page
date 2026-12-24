@@ -32,7 +32,6 @@ export function SettingsScreen({ folderUri, onBack, onSelectFolder }: Props) {
         </View>
         <MaterialCommunityIcons name="chevron-right" size={22} color="#929d96" />
       </Pressable>
-      <Text style={styles.footnote}>Page reads your books directly from this folder. Your files stay on your device.</Text>
     </SafeAreaView>
   );
 }
@@ -48,5 +47,4 @@ const styles = StyleSheet.create({
   details: { flex: 1 },
   label: { color: '#324239', fontSize: 15, fontWeight: '600' },
   folder: { color: '#87928b', fontSize: 13, marginTop: 4 },
-  footnote: { color: '#89948d', fontSize: 13, lineHeight: 19, marginTop: 13, marginHorizontal: 3 },
 });
