@@ -1,23 +1,25 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Alert, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAppTheme } from '../appTheme';
 import { folderLabel } from '../storage';
 
 type Props = { folderUri: string; onBack: () => void; onSelectFolder: () => void };
 
 export function SettingsScreen({ folderUri, onBack, onSelectFolder }: Props) {
+  const { colors } = useAppTheme();
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
       <View style={styles.header}>
         <Pressable accessibilityLabel="Back to books" onPress={onBack} style={styles.back}>
-          <MaterialCommunityIcons name="arrow-left" size={23} color="#34483e" />
+          <MaterialCommunityIcons name="arrow-left" size={23} color={colors.textSecondary} />
         </Pressable>
-        <Text style={styles.heading}>Settings</Text>
+        <Text style={[styles.heading, { color: colors.text }]}>Settings</Text>
         <View style={styles.back} />
       </View>
-      <Text style={styles.section}>LIBRARY</Text>
+      <Text style={[styles.section, { color: colors.subtle }]}>LIBRARY</Text>
       <Pressable
-        style={styles.card}
+        style={[styles.card, { backgroundColor: colors.surface }]}
         onPress={() => {
           Alert.alert('Change book folder?', 'Page will show books from the folder you choose next.', [
             { text: 'Cancel', style: 'cancel' },
@@ -25,12 +27,12 @@ export function SettingsScreen({ folderUri, onBack, onSelectFolder }: Props) {
           ]);
         }}
       >
-        <View style={styles.icon}><MaterialCommunityIcons name="folder-outline" size={22} color="#496b59" /></View>
+        <View style={[styles.icon, { backgroundColor: colors.accentMuted }]}><MaterialCommunityIcons name="folder-outline" size={22} color={colors.accent} /></View>
         <View style={styles.details}>
-          <Text style={styles.label}>Book folder</Text>
-          <Text style={styles.folder} numberOfLines={1}>{folderLabel(folderUri)}</Text>
+          <Text style={[styles.label, { color: colors.textSecondary }]}>Book folder</Text>
+          <Text style={[styles.folder, { color: colors.subtle }]} numberOfLines={1}>{folderLabel(folderUri)}</Text>
         </View>
-        <MaterialCommunityIcons name="chevron-right" size={22} color="#929d96" />
+        <MaterialCommunityIcons name="chevron-right" size={22} color={colors.subtle} />
       </Pressable>
     </SafeAreaView>
   );

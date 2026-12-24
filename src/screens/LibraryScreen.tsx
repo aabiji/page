@@ -11,6 +11,7 @@ import {
   View,
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAppTheme } from '../appTheme';
 import { BookTile } from '../components/BookTile';
 import { deleteBook, getCachedBooks, listBooks, loadBookCover, loadProgress } from '../storage';
 import type { Book } from '../types';
@@ -24,6 +25,7 @@ type Props = {
 };
 
 export function LibraryScreen({ folderUri, onSettings, onOpenBook, refreshToken }: Props) {
+  const { colors } = useAppTheme();
   const [books, setBooks] = useState<Book[]>([]);
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
@@ -85,18 +87,18 @@ export function LibraryScreen({ folderUri, onSettings, onOpenBook, refreshToken 
   };
 
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
       <View style={styles.header}>
-        <Text style={styles.heading}>Books</Text>
-        <Pressable accessibilityLabel="Settings" accessibilityRole="button" onPress={onSettings} style={styles.settingsButton}>
-          <MaterialCommunityIcons name="cog-outline" size={23} color="#3c5147" />
+        <Text style={[styles.heading, { color: colors.text }]}>Books</Text>
+        <Pressable accessibilityLabel="Settings" accessibilityRole="button" onPress={onSettings} style={[styles.settingsButton, { backgroundColor: colors.surfaceMuted }]}>
+          <MaterialCommunityIcons name="cog-outline" size={23} color={colors.textSecondary} />
         </Pressable>
       </View>
       {loading ? (
-        <View style={styles.center}><ActivityIndicator color="#3f6555" /></View>
+        <View style={styles.center}><ActivityIndicator color={colors.accent} /></View>
       ) : books.length === 0 ? (
         <View style={styles.empty}>
-          <Text style={styles.emptyTitle}>No books found</Text>
+          <Text style={[styles.emptyTitle, { color: colors.textSecondary }]}>No books found</Text>
         </View>
       ) : (
         <FlatList
@@ -108,6 +110,7 @@ export function LibraryScreen({ folderUri, onSettings, onOpenBook, refreshToken 
           renderItem={({ item, index }) => (
             <BookTile
               book={item}
+              colors={colors}
               index={index}
               progress={Math.round(((progress[item.uri] ?? 1) / READER_PAGE_COUNT) * 100)}
               onOpen={() => onOpenBook(item)}
@@ -120,17 +123,17 @@ export function LibraryScreen({ folderUri, onSettings, onOpenBook, refreshToken 
       )}
       <Modal transparent animationType="slide" visible={pendingDelete !== null} onRequestClose={() => setPendingDelete(null)}>
         <Pressable style={styles.scrim} onPress={() => setPendingDelete(null)}>
-          <Pressable style={styles.sheet} onPress={() => undefined}>
+          <Pressable style={[styles.sheet, { backgroundColor: colors.surface }]} onPress={() => undefined}>
             <View style={styles.handle} />
-            <Text style={styles.sheetTitle}>Remove this book?</Text>
-            <Text style={styles.sheetText}>
+            <Text style={[styles.sheetTitle, { color: colors.text }]}>Remove this book?</Text>
+            <Text style={[styles.sheetText, { color: colors.subtle }]}>
               “{pendingDelete?.title}” will be deleted from your device. This can’t be undone.
             </Text>
-            <Pressable onPress={() => void confirmDelete()} style={styles.deleteButton}>
+            <Pressable onPress={() => void confirmDelete()} style={[styles.deleteButton, { backgroundColor: colors.danger }]}>
               <Text style={styles.deleteText}>Delete book</Text>
             </Pressable>
             <Pressable onPress={() => setPendingDelete(null)} style={styles.cancelButton}>
-              <Text style={styles.cancelText}>Keep book</Text>
+              <Text style={[styles.cancelText, { color: colors.textSecondary }]}>Keep book</Text>
             </Pressable>
           </Pressable>
         </Pressable>

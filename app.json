@@ -4,7 +4,7 @@
     "slug": "page-reader",
     "version": "1.0.0",
     "orientation": "portrait",
-    "userInterfaceStyle": "light",
+    "userInterfaceStyle": "automatic",
     "platforms": ["android"],
     "android": {
       "package": "com.page.reader"

@@ -1,23 +1,32 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as FileSystem from 'expo-file-system/legacy';
 import { StatusBar } from 'expo-status-bar';
-import { useEffect, useState } from 'react';
-import { ActivityIndicator, Alert, BackHandler, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
+import { useEffect, useRef, useState } from 'react';
+import { ActivityIndicator, Alert, Animated, BackHandler, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
+import { useAppTheme } from './src/appTheme';
 import { LibraryScreen } from './src/screens/LibraryScreen';
 import { ReaderScreen } from './src/screens/ReaderScreen';
+import { ReaderSettingsScreen } from './src/screens/ReaderSettingsScreen';
 import { SettingsScreen } from './src/screens/SettingsScreen';
 import { SetupScreen } from './src/screens/SetupScreen';
 import { loadBookLocation, loadBooksFolder, loadProgress, saveBooksFolder } from './src/storage';
 import type { Book, Screen } from './src/types';
 
 export default function App() {
+  const { colors, isDark } = useAppTheme();
+  const screenOpacity = useRef(new Animated.Value(0)).current;
   const [screen, setScreen] = useState<Screen | null>(null);
   const [folderUri, setFolderUri] = useState<string | null>(null);
   const [readerPage, setReaderPage] = useState(1);
   const [readerHref, setReaderHref] = useState<string | undefined>();
   const [refreshToken, setRefreshToken] = useState(0);
   const [busy, setBusy] = useState(false);
+
+  useEffect(() => {
+    screenOpacity.setValue(0);
+    Animated.timing(screenOpacity, { toValue: 1, duration: 180, useNativeDriver: true }).start();
+  }, [screen?.name]);
 
   useEffect(() => {
     let active = true;
@@ -84,9 +93,10 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style={screen?.name === 'reader' ? 'dark' : 'dark'} />
+      <StatusBar style={isDark ? 'light' : 'dark'} />
+      <Animated.View key={screen?.name ?? 'initial'} style={{ flex: 1, opacity: screenOpacity }}>
       {screen === null ? (
-        <View style={styles.loading}><ActivityIndicator size="large" color="#3f6555" /></View>
+        <View style={[styles.loading, { backgroundColor: colors.background }]}><ActivityIndicator size="large" color={colors.accent} /></View>
       ) : screen.name === 'setup' ? (
         <SetupScreen onSelectFolder={() => void chooseFolder()} busy={busy} />
       ) : screen.name === 'library' && folderUri ? (
@@ -111,19 +121,20 @@ export default function App() {
           onOutline={(outline) => setScreen({ name: 'outline', book: screen.book, outline })}
           onSettings={() => setScreen({ name: 'readerSettings', book: screen.book })}
           onPageChange={setReaderPage}
+          onLocationChange={setReaderHref}
         />
       ) : screen.name === 'outline' ? (
-        <SafeAreaView style={styles.readerPage}>
+        <SafeAreaView style={[styles.readerPage, { backgroundColor: colors.background }]}>
           <View style={styles.outlineHeader}>
             <Pressable accessibilityLabel="Back to book" onPress={() => setScreen({ name: 'reader', book: screen.book })} style={styles.backButton}>
-              <MaterialCommunityIcons name="arrow-left" size={23} color="#34483e" />
+              <MaterialCommunityIcons name="arrow-left" size={23} color={colors.textSecondary} />
             </Pressable>
-            <Text style={styles.outlineTitle}>Contents</Text>
+            <Text style={[styles.outlineTitle, { color: colors.text }]}>Contents</Text>
             <View style={styles.backButton} />
           </View>
           {screen.outline.length === 0 ? (
             <View style={styles.outlineEmpty}>
-              <Text style={styles.outlineMessage}>No contents</Text>
+              <Text style={[styles.outlineMessage, { color: colors.textSecondary }]}>No contents</Text>
             </View>
           ) : (
             <FlatList
@@ -133,51 +144,47 @@ export default function App() {
               contentContainerStyle={styles.outlineContent}
               renderItem={({ item }) => (
                 <Pressable
-                  style={[styles.outlineItem, { paddingLeft: 16 + item.level * 18 }]}
+                  style={[styles.outlineItem, { paddingLeft: 16 + item.level * 18, borderBottomColor: colors.border }]}
                   onPress={() => {
                     setReaderPage(1);
                     setReaderHref(item.href);
                     setScreen({ name: 'reader', book: screen.book });
                   }}
                 >
-                  <Text style={styles.outlineItemText} numberOfLines={2}>{item.title}</Text>
+                  <Text style={[styles.outlineItemText, { color: colors.textSecondary }]} numberOfLines={2}>{item.title}</Text>
                 </Pressable>
               )}
             />
           )}
         </SafeAreaView>
       ) : screen.name === 'readerSettings' ? (
-        <SafeAreaView style={styles.readerPage}>
-          <View style={styles.outlineHeader}>
-            <Pressable accessibilityLabel="Back to book" onPress={() => setScreen({ name: 'reader', book: screen.book })} style={styles.backButton}>
-              <MaterialCommunityIcons name="arrow-left" size={23} color="#34483e" />
-            </Pressable>
-            <Text style={styles.outlineTitle}>Reader settings</Text>
-            <View style={styles.backButton} />
-          </View>
-        </SafeAreaView>
+        <ReaderSettingsScreen
+          book={screen.book}
+          onBack={() => setScreen({ name: 'reader', book: screen.book })}
+        />
       ) : (
-        <View style={styles.loading}>
-          <Text style={styles.missingFolder}>Choose a book folder to continue.</Text>
-          <Pressable onPress={() => setScreen({ name: 'setup' })}><Text style={styles.chooseAgain}>Choose folder</Text></Pressable>
+        <View style={[styles.loading, { backgroundColor: colors.background }]}>
+          <Text style={[styles.missingFolder, { color: colors.textSecondary }]}>Choose a book folder to continue.</Text>
+          <Pressable onPress={() => setScreen({ name: 'setup' })}><Text style={[styles.chooseAgain, { color: colors.accent }]}>Choose folder</Text></Pressable>
         </View>
       )}
+      </Animated.View>
     </SafeAreaProvider>
   );
 }
 
 const styles = StyleSheet.create({
-  loading: { flex: 1, backgroundColor: '#f7f7f2', alignItems: 'center', justifyContent: 'center' },
-  readerPage: { flex: 1, backgroundColor: '#f7f5ee' },
+  loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
+  readerPage: { flex: 1 },
   outlineHeader: { height: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12 },
   backButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
-  outlineTitle: { color: '#34433a', fontSize: 18, fontWeight: '600' },
+  outlineTitle: { fontSize: 18, fontWeight: '600' },
   outlineEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 48, paddingBottom: 50 },
-  outlineMessage: { color: '#34483e', fontSize: 17, fontWeight: '600', marginTop: 15 },
+  outlineMessage: { fontSize: 17, fontWeight: '600', marginTop: 15 },
   outlineList: { flex: 1 },
   outlineContent: { paddingHorizontal: 8 },
-  outlineItem: { minHeight: 52, justifyContent: 'center', borderBottomWidth: 1, borderBottomColor: '#ebece6', paddingRight: 16 },
-  outlineItemText: { color: '#34433a', fontSize: 15, lineHeight: 21 },
-  missingFolder: { color: '#506057', fontSize: 15 },
-  chooseAgain: { color: '#3f6555', fontSize: 15, fontWeight: '600', marginTop: 12 },
+  outlineItem: { minHeight: 52, justifyContent: 'center', borderBottomWidth: 1, paddingRight: 16 },
+  outlineItemText: { fontSize: 15, lineHeight: 21 },
+  missingFolder: { fontSize: 15 },
+  chooseAgain: { fontSize: 15, fontWeight: '600', marginTop: 12 },
 });

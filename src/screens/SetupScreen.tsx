@@ -1,22 +1,24 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
+import { useAppTheme } from '../appTheme';
 
 type Props = { onSelectFolder: () => void; busy: boolean };
 
 export function SetupScreen({ onSelectFolder, busy }: Props) {
+  const { colors, isDark } = useAppTheme();
   return (
-    <SafeAreaView style={styles.screen}>
+    <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
       <View style={styles.content}>
-        <Text style={styles.title}>Where are your books stored?</Text>
+        <Text style={[styles.title, { color: colors.text }]}>Where are your books stored?</Text>
         <Pressable
           accessibilityRole="button"
           disabled={busy}
           onPress={onSelectFolder}
-          style={({ pressed }) => [styles.button, pressed && styles.pressed, busy && styles.disabled]}
+          style={({ pressed }) => [styles.button, { backgroundColor: colors.accent }, pressed && styles.pressed, busy && styles.disabled]}
         >
-          <MaterialCommunityIcons name="folder-open-outline" size={20} color="#fff" />
-          <Text style={styles.buttonText}>{busy ? 'Opening folder picker…' : 'Choose a book folder'}</Text>
+          <MaterialCommunityIcons name="folder-open-outline" size={20} color={isDark ? '#121614' : '#fff'} />
+          <Text style={[styles.buttonText, { color: isDark ? '#121614' : '#fff' }]}>{busy ? 'Opening folder picker…' : 'Choose a book folder'}</Text>
         </Pressable>
       </View>
     </SafeAreaView>

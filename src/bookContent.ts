@@ -10,9 +10,10 @@ type ZipEntry = { name: string; flags: number; method: number; size: number; off
 
 const CHUNK_SIZE = 64 * 1024;
 const CHAPTER_SIZE = 40 * 1024;
-const CONTENT_CACHE_VERSION = 3;
+const CONTENT_CACHE_VERSION = 4;
 const PAGE_COUNT_CACHE_VERSION = 1;
 let lastRead: { path: string; format: 'epub' | 'mobi'; content: TextBookContent } | undefined;
+const chapterPreparations = new Map<string, Promise<void>>();
 
 function isTextBookContent(value: unknown): value is TextBookContent {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
@@ -162,51 +163,295 @@ function stripTags(value: string): string {
 }
 
 function htmlPage(body: string, href: string): string {
-  return `<!doctype html><meta name="viewport" content="width=device-width,initial-scale=1,user-scalable=no">
+  const chapterHref = JSON.stringify(href);
+  return `<!doctype html>
+<html>
+<head>
+  <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
   <style>
-  html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#fffefa;color:#4e5149;font-family:serif}
-  #clip{position:absolute;inset:24px;overflow:hidden}
-  #reader{width:100%;height:100%;overflow:hidden;column-width:100vw;column-gap:0;column-fill:auto}
-  section,p{break-inside:avoid}p{font-size:16px;line-height:1.5;margin:0 0 15px;overflow-wrap:anywhere}
-  h1,h2,h3{color:#38473d;break-after:avoid}
-  img,svg image{max-width:100%;max-height:100%;height:auto;object-fit:contain}
-  </style><div id="clip"><div id="reader">${body}</div></div><script>
-  var r=document.getElementById('reader'),quiet;
-  function step(){return Math.max(1,r.clientWidth)}
-  function layout(){r.style.columnWidth=step()+'px'}
-  function pages(){return Math.max(1,Math.ceil(r.scrollWidth/step()))}
-  function go(page,commit){var n=pages();page=Math.max(1,Math.min(n,Math.round(page)));
-    r.scrollLeft=(page-1)*step();report(commit)}
-  function report(commit){var page=Math.max(1,Math.round(r.scrollLeft/step())+1);
-    window.ReactNativeWebView.postMessage(JSON.stringify({page:page,pages:pages(),commit:!!commit,href:${JSON.stringify(href)}}))}
-  var x=0,y=0;
-  r.addEventListener('touchstart',function(e){x=e.changedTouches[0].clientX;y=e.changedTouches[0].clientY},{passive:true});
-  r.addEventListener('touchend',function(e){var dx=e.changedTouches[0].clientX-x,dy=e.changedTouches[0].clientY-y;
-    if(Math.abs(dx)>=40&&Math.abs(dx)>Math.abs(dy)){
-      var page=Math.round(r.scrollLeft/step())+(dx<0?2:0);
-      if(page<1||page>pages())window.ReactNativeWebView.postMessage(JSON.stringify({edge:dx<0?1:-1,page:Math.max(1,Math.min(pages(),Math.round(r.scrollLeft/step())+1)),pages:pages(),href:${JSON.stringify(href)}}));
-      else go(page,true);
-      return;
+    :root {
+      color-scheme: light dark;
+      --page-background: #fffefa;
+      --page-text: #292b28;
+      --heading-text: #38473d;
+      --reader-font-size: 14px;
     }
-    if(Math.abs(dy)>=40||e.target.closest('a,button'))return;
-    var x=e.changedTouches[0].clientX/window.innerWidth;
-    window.ReactNativeWebView.postMessage(JSON.stringify(x<0.4?{turn:-1,href:${JSON.stringify(href)}}:
-      x>0.6?{turn:1,href:${JSON.stringify(href)}}:{toggle:true,href:${JSON.stringify(href)}}))
-  },{passive:true});
-  r.addEventListener('scroll',function(){clearTimeout(quiet);quiet=setTimeout(function(){go(Math.round(r.scrollLeft/step())+1,true)},120)});
-  window.addEventListener('resize',function(){var page=Math.round(r.scrollLeft/step())+1;layout();go(page,false)});
-  function goHref(raw){var hash=raw.indexOf('#'),file=hash<0?raw:raw.slice(0,hash),id=hash<0?'':decodeURIComponent(raw.slice(hash+1));
-    if(file&&file!==${JSON.stringify(href)}){window.ReactNativeWebView.postMessage(JSON.stringify({navigate:raw,href:${JSON.stringify(href)}}));return}
-    if(!id){go(1,true);return}
-    var target=document.getElementById(id);if(!target){go(1,true);return}
-    var left=document.getElementById('clip').getBoundingClientRect().left;
-    var page=Math.floor((target.getBoundingClientRect().left-left+r.scrollLeft)/step())+1;go(page,true)}
-  document.addEventListener('click',function(e){var a=e.target.closest('[data-link]');if(!a)return;e.preventDefault();goHref(a.dataset.link)});
-  layout();window.PageReader={go:go,goHref:goHref};
-  function ready(){layout();window.ReactNativeWebView.postMessage(JSON.stringify({ready:true,pages:pages(),href:${JSON.stringify(href)}}))}
-  if(document.readyState==='complete')setTimeout(ready,50);
-  else window.addEventListener('load',function(){setTimeout(ready,50)},{once:true});
-  </script>`;
+
+    @media (prefers-color-scheme: dark) {
+      :root {
+        --page-background: #17191b;
+        --page-text: #f0f0eb;
+        --heading-text: #ffffff;
+      }
+    }
+
+    html,
+    body {
+      width: 100%;
+      height: 100%;
+      margin: 0;
+      overflow: hidden;
+      background: var(--page-background) !important;
+      color: var(--page-text) !important;
+      font-family: serif;
+    }
+
+    #clip {
+      position: absolute;
+      inset: 24px;
+      overflow: hidden;
+    }
+
+    #reader {
+      width: 100%;
+      height: 100%;
+      overflow: hidden;
+      column-gap: 0;
+      column-fill: auto;
+      font-size: var(--reader-font-size) !important;
+      color: var(--page-text) !important;
+    }
+
+    #reader p {
+      font-size: var(--reader-font-size) !important;
+      line-height: 1.5;
+      margin: 0 0 15px;
+      overflow-wrap: anywhere;
+    }
+
+    #reader section,
+    #reader p {
+      break-inside: avoid;
+    }
+
+    #reader h1,
+    #reader h2,
+    #reader h3 {
+      color: var(--heading-text) !important;
+      break-after: avoid;
+    }
+
+    #reader img,
+    #reader svg image {
+      max-width: 100%;
+      max-height: 100%;
+      height: auto;
+      object-fit: contain;
+    }
+
+    #brightness-overlay {
+      position: absolute;
+      inset: 0;
+      z-index: 1;
+      background: #000;
+      opacity: var(--reader-dim, 0);
+      pointer-events: none;
+    }
+  </style>
+</head>
+<body>
+  <div id="clip"><div id="reader">${body}</div></div>
+  <div id="brightness-overlay"></div>
+  <script>
+    (function () {
+      var clip = document.getElementById('clip');
+      var reader = document.getElementById('reader');
+      var quietTimer;
+      var animationFrame = 0;
+      var pendingCommit = false;
+      var startX = 0;
+      var startY = 0;
+      var href = ${chapterHref};
+
+      // Use the visible text area, not the device width, so columns line up
+      // exactly with the clipped page after a jump or a screen resize.
+      function pageWidth() {
+        return Math.max(1, clip.clientWidth);
+      }
+
+      function layout() {
+        reader.style.columnWidth = pageWidth() + 'px';
+      }
+
+      function pageCount() {
+        return Math.max(1, Math.ceil((reader.scrollWidth - 1) / pageWidth()));
+      }
+
+      function post(message) {
+        window.ReactNativeWebView.postMessage(JSON.stringify(message));
+      }
+
+      function currentPage() {
+        return Math.max(1, Math.round(reader.scrollLeft / pageWidth()) + 1);
+      }
+
+      function report(commit) {
+        post({
+          page: currentPage(),
+          pages: pageCount(),
+          commit: !!commit,
+          href: href
+        });
+      }
+
+      function go(page, commit, animate) {
+        var boundedPage = Math.max(1, Math.min(pageCount(), Math.round(page)));
+        var startLeft = reader.scrollLeft;
+        var targetLeft = (boundedPage - 1) * pageWidth();
+        var distance = targetLeft - startLeft;
+        var shouldAnimate = animate !== false && Math.abs(distance) <= pageWidth() * 1.25;
+
+        cancelAnimationFrame(animationFrame);
+        pendingCommit = !!commit;
+        if (!shouldAnimate || Math.abs(distance) < 1) {
+          reader.scrollLeft = targetLeft;
+        } else {
+          var startTime = performance.now();
+          function animatePage(time) {
+            var progress = Math.min(1, (time - startTime) / 240);
+            reader.scrollLeft = startLeft + distance * (1 - Math.pow(1 - progress, 3));
+            if (progress < 1) animationFrame = requestAnimationFrame(animatePage);
+          }
+          animationFrame = requestAnimationFrame(animatePage);
+        }
+        clearTimeout(quietTimer);
+        quietTimer = setTimeout(function () {
+          report(pendingCommit);
+          pendingCommit = false;
+        }, 300);
+      }
+
+      function goToHref(rawHref, animate) {
+        var hashIndex = rawHref.indexOf('#');
+        var file = hashIndex < 0 ? rawHref : rawHref.slice(0, hashIndex);
+        var id = hashIndex < 0 ? '' : decodeURIComponent(rawHref.slice(hashIndex + 1));
+
+        if (file && file !== href) {
+          post({ navigate: rawHref, href: href });
+          return;
+        }
+        if (!id) {
+          go(1, true, animate);
+          return;
+        }
+
+        var target = document.getElementById(id);
+        if (!target) {
+          go(1, true, animate);
+          return;
+        }
+
+        var clipLeft = clip.getBoundingClientRect().left;
+        var targetLeft = target.getBoundingClientRect().left - clipLeft + reader.scrollLeft;
+        go(Math.floor(targetLeft / pageWidth()) + 1, true, animate);
+      }
+
+      reader.addEventListener('touchstart', function (event) {
+        startX = event.changedTouches[0].clientX;
+        startY = event.changedTouches[0].clientY;
+      }, { passive: true });
+
+      reader.addEventListener('touchend', function (event) {
+        var deltaX = event.changedTouches[0].clientX - startX;
+        var deltaY = event.changedTouches[0].clientY - startY;
+
+        if (Math.abs(deltaX) >= 40 && Math.abs(deltaX) > Math.abs(deltaY)) {
+          var nextPage = currentPage() + (deltaX < 0 ? 1 : -1);
+          if (nextPage < 1 || nextPage > pageCount()) {
+            post({
+              edge: deltaX < 0 ? 1 : -1,
+              page: currentPage(),
+              pages: pageCount(),
+              href: href
+            });
+          } else {
+            go(nextPage, true);
+          }
+          return;
+        }
+
+        if (Math.abs(deltaY) >= 40 || event.target.closest('a, button')) return;
+        var horizontalPosition = event.changedTouches[0].clientX / window.innerWidth;
+        post(horizontalPosition < 0.4
+          ? { turn: -1, href: href }
+          : horizontalPosition > 0.6
+            ? { turn: 1, href: href }
+            : { toggle: true, href: href });
+      }, { passive: true });
+
+      reader.addEventListener('scroll', function () {
+        clearTimeout(quietTimer);
+        quietTimer = setTimeout(function () {
+          report(pendingCommit);
+          pendingCommit = false;
+        }, 140);
+      });
+
+      window.addEventListener('resize', function () {
+        var page = currentPage();
+        layout();
+        window.requestAnimationFrame(function () {
+          go(page, false, false);
+        });
+      });
+
+      document.addEventListener('click', function (event) {
+        var link = event.target.closest('[data-link]');
+        if (!link) return;
+        event.preventDefault();
+        goToHref(link.dataset.link);
+      });
+
+      function applySettings(settings) {
+        var colors = settings.colors;
+        document.documentElement.style.setProperty('--reader-font-size', settings.fontSize + 'px');
+        document.documentElement.style.setProperty('--page-background', colors.background);
+        document.documentElement.style.setProperty('--page-text', colors.text);
+        document.documentElement.style.setProperty('--heading-text', colors.heading);
+        document.documentElement.style.setProperty('--reader-dim', String(1 - settings.brightness));
+      }
+
+      layout();
+      window.PageReader = {
+        go: go,
+        goHref: goToHref,
+        setSettings: applySettings
+      };
+
+      function announceReady() {
+        layout();
+        post({ ready: true, pages: pageCount(), href: href });
+      }
+
+      function waitForLayout() {
+        Promise.all([
+          document.fonts ? document.fonts.ready : Promise.resolve(),
+          Promise.all(Array.from(document.images, function (image) {
+            return image.complete ? Promise.resolve() : new Promise(function (resolve) {
+              image.addEventListener('load', resolve, { once: true });
+              image.addEventListener('error', resolve, { once: true });
+            });
+          }))
+        ]).then(function () {
+          window.requestAnimationFrame(function () {
+            window.requestAnimationFrame(announceReady);
+          });
+        });
+      }
+
+      if (document.readyState === 'complete') {
+        waitForLayout();
+      } else {
+        window.addEventListener('load', waitForLayout, { once: true });
+      }
+    }());
+  </script>
+</body>
+</html>`;
+}
+
+function chapterUri(path: string, href: string): string {
+  return `${FileSystem.cacheDirectory}chapter-${cacheKey(`${path}:${href}`)}.html`;
 }
 
 async function saveHtml(path: string, html: string): Promise<string> {
@@ -289,6 +534,33 @@ async function epubOutline(
   });
 }
 
+async function prepareEpubChapter(
+  path: string,
+  href: string,
+  entries: Map<string, ZipEntry>,
+): Promise<void> {
+  const entry = entries.get(href);
+  if (!entry) throw new Error(`This EPUB chapter is missing: ${href}`);
+
+  const source = await readEntry(path, entry);
+  const body = source.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i)?.[1] ?? source;
+  const bodyWithAssets = await rewriteEpubAssets(body, href, path, entries);
+  const content = bodyWithAssets.replace(
+    /<a\b([^>]*)href=["']([^"']+)["']/gi,
+    (_all, attributes: string, rawHref: string) => {
+      if (/^(https?:|mailto:|data:)/i.test(rawHref)) {
+        return `<a${attributes}href="${rawHref}"`;
+      }
+      const [file, fragment] = rawHref.split('#');
+      const target = file ? resolvePath(href, file) : href;
+      return `<a${attributes}href="#" data-link="${target}${fragment ? `#${fragment}` : ''}"`;
+    },
+  );
+
+  const destination = chapterUri(path, href);
+  await FileSystem.writeAsStringAsync(destination, htmlPage(content, href));
+}
+
 export async function readEpub(path: string): Promise<TextBookContent> {
   const entries = await readZipIndex(path);
   const container = entries.get('META-INF/container.xml');
@@ -308,26 +580,48 @@ export async function readEpub(path: string): Promise<TextBookContent> {
   if (!names.length) throw new Error('This EPUB has no readable chapters.');
 
   const outline = await epubOutline(path, entries, manifest, names, opf, opfPath);
-  const chapters: BookChapter[] = [];
-  // Keep each WebView to one chapter; large books never become one huge HTML string.
-  for (const [index, name] of names.entries()) {
-    const source = await readEntry(path, entries.get(name)!);
-    const body = source.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i)?.[1] ?? source;
-    if (!outline.length) {
-      for (const heading of body.matchAll(/<h[1-3]\b[^>]*>([\s\S]*?)<\/h[1-3]>/gi)) {
-        outline.push({ title: stripTags(heading[1]), href: name, page: index + 1, level: 0 });
-      }
-    }
-    const withAssets = await rewriteEpubAssets(body, name, path, entries);
-    const content = withAssets.replace(/<a\b([^>]*)href=["']([^"']+)["']/gi, (_all, attrs: string, raw: string) => {
-      if (/^(https?:|mailto:|data:)/i.test(raw)) return `<a${attrs}href="${raw}"`;
-      const [file, fragment] = raw.split('#');
-      const target = file ? resolvePath(name, file) : name;
-      return `<a${attrs}href="#" data-link="${target}${fragment ? `#${fragment}` : ''}"`;
-    });
-    chapters.push({ href: name, uri: await saveHtml(path + name, htmlPage(content, name)) });
-  }
+  // Return the spine immediately; chapter HTML and images are prepared on demand.
+  const chapters = names.map((name) => ({ href: name, uri: chapterUri(path, name) }));
   return { chapters, outline };
+}
+
+export function ensureTextChapter(
+  path: string,
+  format: 'epub' | 'mobi',
+  chapter: BookChapter,
+): Promise<void> {
+  const preparationKey = `${path}:${chapter.href}`;
+  const pending = chapterPreparations.get(preparationKey);
+  if (pending) return pending;
+
+  const preparation = (async () => {
+    if ((await FileSystem.getInfoAsync(chapter.uri)).exists) return;
+    if (format !== 'epub') {
+      throw new Error(`This ${format.toUpperCase()} chapter is not available: ${chapter.href}`);
+    }
+
+    const entries = await readZipIndex(path);
+    await prepareEpubChapter(path, chapter.href, entries);
+  })().finally(() => chapterPreparations.delete(preparationKey));
+
+  chapterPreparations.set(preparationKey, preparation);
+  return preparation;
+}
+
+function prepareRemainingChapters(
+  path: string,
+  format: 'epub' | 'mobi',
+  chapters: BookChapter[],
+): void {
+  void (async () => {
+    for (const chapter of chapters.slice(1)) {
+      await ensureTextChapter(path, format, chapter);
+      // Yield between chapters so foreground reading remains responsive.
+      await new Promise<void>((resolve) => setTimeout(resolve, 0));
+    }
+  })().catch((error: unknown) => {
+    console.warn('Could not prepare remaining book chapters.', error);
+  });
 }
 
 async function writeEntry(path: string, entry: ZipEntry, destination: string): Promise<void> {
@@ -422,9 +716,13 @@ function decompressPalmDoc(input: Uint8Array): string {
   let text = '';
   for (let index = 0; index < input.length;) {
     const byte = input[index++];
+
+    // PalmDOC combines literal bytes, short literal runs, and back-references.
     if (byte === 0) text += ' ';
     else if (byte <= 8) {
-      for (let count = 0; count < byte && index < input.length; count++) text += String.fromCharCode(input[index++]);
+      for (let count = 0; count < byte && index < input.length; count++) {
+        text += String.fromCharCode(input[index++]);
+      }
     } else if (byte <= 0x7f) text += String.fromCharCode(byte);
     else if (byte >= 0xc0) text += ` ${String.fromCharCode(byte ^ 0x80)}`;
     else if (index < input.length) {
@@ -435,6 +733,13 @@ function decompressPalmDoc(input: Uint8Array): string {
     }
   }
   return text;
+}
+
+function escapeHtml(value: string): string {
+  return value
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;');
 }
 
 async function readMobi(path: string): Promise<TextBookContent> {
@@ -453,6 +758,8 @@ async function readMobi(path: string): Promise<TextBookContent> {
   const textLength = readUint32(bytes, header + 4);
   const recordCount = readUint16(bytes, header + 8);
   let text = '';
+
+  // MOBI text is stored as sequential Palm database records after its header.
   for (let record = 1; record <= recordCount; record++) {
     const table = 78 + record * 8;
     if (table + 8 > bytes.length) break;
@@ -464,15 +771,16 @@ async function readMobi(path: string): Promise<TextBookContent> {
   const paragraphs = text.slice(0, textLength).split(/\r?\n\s*\r?\n|\r{2,}/).filter((value) => value.trim());
   const chapters: BookChapter[] = [];
   let batch = '';
+
+  // Split plain-text MOBI files into smaller WebView documents.
   const saveBatch = async () => {
     if (!batch) return;
     const href = `mobi-${chapters.length}`;
-    const body = batch.split(/\n\n/).map((paragraph) =>
-      `<p>${paragraph.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')}</p>`,
-    ).join('');
+    const body = batch.split(/\n\n/).map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('');
     chapters.push({ href, uri: await saveHtml(path + href, htmlPage(body, href)) });
     batch = '';
   };
+
   for (const paragraph of paragraphs) {
     if (batch.length + paragraph.length > CHAPTER_SIZE) await saveBatch();
     batch += `${paragraph}\n\n`;
@@ -500,11 +808,14 @@ export async function readTextBook(path: string, format: 'epub' | 'mobi'): Promi
           isTextBookContent(cached.content)
         ) {
           const content = cached.content;
-          const chapterFiles = await Promise.all(content.chapters.map((chapter) =>
-            FileSystem.getInfoAsync(chapter.uri),
-          ));
-          if (chapterFiles.every((file) => file.exists)) {
+          const chapterFiles = format === 'mobi'
+            ? await Promise.all(content.chapters.map((chapter) => FileSystem.getInfoAsync(chapter.uri)))
+            : [content.chapters[0]
+              ? await FileSystem.getInfoAsync(content.chapters[0].uri)
+              : { exists: false }];
+          if (chapterFiles.length > 0 && chapterFiles.every((file) => file.exists)) {
             lastRead = { path, format, content };
+            prepareRemainingChapters(path, format, content.chapters);
             return content;
           }
         }
@@ -515,6 +826,9 @@ export async function readTextBook(path: string, format: 'epub' | 'mobi'): Promi
   }
 
   const content = format === 'epub' ? await readEpub(path) : await readMobi(path);
+  if (content.chapters[0]) {
+    await ensureTextChapter(path, format, content.chapters[0]);
+  }
   lastRead = { path, format, content };
   try {
     await FileSystem.writeAsStringAsync(cacheUri, JSON.stringify({
@@ -526,6 +840,7 @@ export async function readTextBook(path: string, format: 'epub' | 'mobi'): Promi
   } catch (error) {
     console.warn('Could not cache processed book content.', error);
   }
+  prepareRemainingChapters(path, format, content.chapters);
   return content;
 }
 

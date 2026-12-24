@@ -1,4 +1,5 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
+import type { AppColors } from '../appTheme';
 import { useRef } from 'react';
 import {
   Animated,
@@ -17,11 +18,12 @@ type Props = {
   book: Book;
   progress: number;
   index: number;
+  colors: AppColors;
   onOpen: () => void;
   onDelete: () => void;
 };
 
-export function BookTile({ book, progress, index, onOpen, onDelete }: Props) {
+export function BookTile({ book, progress, index, colors, onOpen, onDelete }: Props) {
   const verticalOffset = useRef(new Animated.Value(0)).current;
   const responder = useRef(
     PanResponder.create({
@@ -55,8 +57,8 @@ export function BookTile({ book, progress, index, onOpen, onDelete }: Props) {
               </View>
             )}
           </View>
-          <Text style={styles.title} numberOfLines={2}>{book.title}</Text>
-          <Text style={styles.progress}>{Math.round(progress)}% read</Text>
+          <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>{book.title}</Text>
+          <Text style={[styles.progress, { color: colors.subtle }]}>{Math.round(progress)}% read</Text>
         </Pressable>
       </Animated.View>
     </View>
