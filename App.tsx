@@ -131,7 +131,7 @@ export default function App() {
               data={screen.outline}
               keyExtractor={(item, index) => `${item.href ?? item.title}-${index}`}
               contentContainerStyle={styles.outlineContent}
-              renderItem={({ item, index }) => (
+              renderItem={({ item }) => (
                 <Pressable
                   style={[styles.outlineItem, { paddingLeft: 16 + item.level * 18 }]}
                   onPress={() => {

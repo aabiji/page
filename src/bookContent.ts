@@ -10,7 +10,23 @@ type ZipEntry = { name: string; flags: number; method: number; size: number; off
 
 const CHUNK_SIZE = 64 * 1024;
 const CHAPTER_SIZE = 40 * 1024;
+const CONTENT_CACHE_VERSION = 3;
+const PAGE_COUNT_CACHE_VERSION = 1;
 let lastRead: { path: string; format: 'epub' | 'mobi'; content: TextBookContent } | undefined;
+
+function isTextBookContent(value: unknown): value is TextBookContent {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return false;
+  const content = value as { chapters?: unknown; outline?: unknown };
+  return Array.isArray(content.chapters) && content.chapters.every((chapter) =>
+    chapter && typeof chapter === 'object' &&
+    typeof chapter.href === 'string' && typeof chapter.uri === 'string',
+  ) && Array.isArray(content.outline) && content.outline.every((item) =>
+    item && typeof item === 'object' &&
+    typeof item.title === 'string' && typeof item.page === 'number' &&
+    typeof item.level === 'number' &&
+    (item.href === undefined || typeof item.href === 'string'),
+  );
+}
 
 // Cache names are stable across app launches, so source books and extracted assets are reused.
 export function cacheKey(value: string): string {
@@ -150,8 +166,8 @@ function htmlPage(body: string, href: string): string {
   <style>
   html,body{width:100%;height:100%;margin:0;overflow:hidden;background:#fffefa;color:#4e5149;font-family:serif}
   #clip{position:absolute;inset:24px;overflow:hidden}
-  #reader{width:100%;height:100%;overflow:hidden;column-width:100%;column-gap:0;column-fill:auto}
-  section,p{break-inside:avoid}p{font-size:18px;line-height:1.6;margin:0 0 18px;overflow-wrap:anywhere}
+  #reader{width:100%;height:100%;overflow:hidden;column-width:100vw;column-gap:0;column-fill:auto}
+  section,p{break-inside:avoid}p{font-size:16px;line-height:1.5;margin:0 0 15px;overflow-wrap:anywhere}
   h1,h2,h3{color:#38473d;break-after:avoid}
   img,svg image{max-width:100%;max-height:100%;height:auto;object-fit:contain}
   </style><div id="clip"><div id="reader">${body}</div></div><script>
@@ -161,25 +177,35 @@ function htmlPage(body: string, href: string): string {
   function pages(){return Math.max(1,Math.ceil(r.scrollWidth/step()))}
   function go(page,commit){var n=pages();page=Math.max(1,Math.min(n,Math.round(page)));
     r.scrollLeft=(page-1)*step();report(commit)}
-  function goFraction(value,commit){go(Math.round((pages()-1)*value)+1,commit)}
   function report(commit){var page=Math.max(1,Math.round(r.scrollLeft/step())+1);
-    window.ReactNativeWebView.postMessage(JSON.stringify({page:page,pages:pages(),commit:!!commit}))}
+    window.ReactNativeWebView.postMessage(JSON.stringify({page:page,pages:pages(),commit:!!commit,href:${JSON.stringify(href)}}))}
   var x=0,y=0;
   r.addEventListener('touchstart',function(e){x=e.changedTouches[0].clientX;y=e.changedTouches[0].clientY},{passive:true});
   r.addEventListener('touchend',function(e){var dx=e.changedTouches[0].clientX-x,dy=e.changedTouches[0].clientY-y;
-    if(Math.abs(dx)<40||Math.abs(dx)<Math.abs(dy))return;
-    var page=Math.round(r.scrollLeft/step())+(dx<0?2:0);
-    if(page<1||page>pages())window.ReactNativeWebView.postMessage(JSON.stringify({edge:dx<0?1:-1,page:Math.max(1,Math.min(pages(),Math.round(r.scrollLeft/step())+1)),pages:pages()}));
-    else go(page,true)},{passive:true});
+    if(Math.abs(dx)>=40&&Math.abs(dx)>Math.abs(dy)){
+      var page=Math.round(r.scrollLeft/step())+(dx<0?2:0);
+      if(page<1||page>pages())window.ReactNativeWebView.postMessage(JSON.stringify({edge:dx<0?1:-1,page:Math.max(1,Math.min(pages(),Math.round(r.scrollLeft/step())+1)),pages:pages(),href:${JSON.stringify(href)}}));
+      else go(page,true);
+      return;
+    }
+    if(Math.abs(dy)>=40||e.target.closest('a,button'))return;
+    var x=e.changedTouches[0].clientX/window.innerWidth;
+    window.ReactNativeWebView.postMessage(JSON.stringify(x<0.4?{turn:-1,href:${JSON.stringify(href)}}:
+      x>0.6?{turn:1,href:${JSON.stringify(href)}}:{toggle:true,href:${JSON.stringify(href)}}))
+  },{passive:true});
   r.addEventListener('scroll',function(){clearTimeout(quiet);quiet=setTimeout(function(){go(Math.round(r.scrollLeft/step())+1,true)},120)});
   window.addEventListener('resize',function(){var page=Math.round(r.scrollLeft/step())+1;layout();go(page,false)});
   function goHref(raw){var hash=raw.indexOf('#'),file=hash<0?raw:raw.slice(0,hash),id=hash<0?'':decodeURIComponent(raw.slice(hash+1));
-    if(file&&file!==${JSON.stringify(href)}){window.ReactNativeWebView.postMessage(JSON.stringify({navigate:raw}));return}
-    var target=id&&document.getElementById(id);if(!target)return;
+    if(file&&file!==${JSON.stringify(href)}){window.ReactNativeWebView.postMessage(JSON.stringify({navigate:raw,href:${JSON.stringify(href)}}));return}
+    if(!id){go(1,true);return}
+    var target=document.getElementById(id);if(!target){go(1,true);return}
     var left=document.getElementById('clip').getBoundingClientRect().left;
     var page=Math.floor((target.getBoundingClientRect().left-left+r.scrollLeft)/step())+1;go(page,true)}
   document.addEventListener('click',function(e){var a=e.target.closest('[data-link]');if(!a)return;e.preventDefault();goHref(a.dataset.link)});
-  layout();window.PageReader={go:go,goHref:goHref,goFraction:goFraction};setTimeout(function(){go(1,false)},100);
+  layout();window.PageReader={go:go,goHref:goHref};
+  function ready(){layout();window.ReactNativeWebView.postMessage(JSON.stringify({ready:true,pages:pages(),href:${JSON.stringify(href)}}))}
+  if(document.readyState==='complete')setTimeout(ready,50);
+  else window.addEventListener('load',function(){setTimeout(ready,50)},{once:true});
   </script>`;
 }
 
@@ -457,7 +483,80 @@ async function readMobi(path: string): Promise<TextBookContent> {
 
 export async function readTextBook(path: string, format: 'epub' | 'mobi'): Promise<TextBookContent> {
   if (lastRead?.path === path && lastRead.format === format) return lastRead.content;
+
+  const info = await FileSystem.getInfoAsync(path);
+  if (!info.exists) throw new Error('The cached book file no longer exists.');
+  const fingerprint = `${info.size}:${info.modificationTime}`;
+  const cacheUri = `${FileSystem.cacheDirectory}book-${cacheKey(path)}.json`;
+  if ((await FileSystem.getInfoAsync(cacheUri)).exists) {
+    try {
+      const stored: unknown = JSON.parse(await FileSystem.readAsStringAsync(cacheUri));
+      if (stored && typeof stored === 'object' && !Array.isArray(stored)) {
+        const cached = stored as { version?: unknown; format?: unknown; fingerprint?: unknown; content?: unknown };
+        if (
+          cached.version === CONTENT_CACHE_VERSION &&
+          cached.format === format &&
+          cached.fingerprint === fingerprint &&
+          isTextBookContent(cached.content)
+        ) {
+          const content = cached.content;
+          const chapterFiles = await Promise.all(content.chapters.map((chapter) =>
+            FileSystem.getInfoAsync(chapter.uri),
+          ));
+          if (chapterFiles.every((file) => file.exists)) {
+            lastRead = { path, format, content };
+            return content;
+          }
+        }
+      }
+    } catch (error) {
+      console.warn('Could not read processed book cache.', error);
+    }
+  }
+
   const content = format === 'epub' ? await readEpub(path) : await readMobi(path);
   lastRead = { path, format, content };
+  try {
+    await FileSystem.writeAsStringAsync(cacheUri, JSON.stringify({
+      version: CONTENT_CACHE_VERSION,
+      format,
+      fingerprint,
+      content,
+    }));
+  } catch (error) {
+    console.warn('Could not cache processed book content.', error);
+  }
   return content;
+}
+
+export async function loadCachedChapterPages(
+  path: string,
+  layoutKey: string,
+  chapterCount: number,
+): Promise<number[] | null> {
+  const uri = `${FileSystem.cacheDirectory}pages-${cacheKey(`${path}:${layoutKey}`)}.json`;
+  if (!(await FileSystem.getInfoAsync(uri)).exists) return null;
+  try {
+    const parsed: unknown = JSON.parse(await FileSystem.readAsStringAsync(uri));
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const cache = parsed as { version?: unknown; counts?: unknown };
+      if (
+        cache.version === PAGE_COUNT_CACHE_VERSION &&
+        Array.isArray(cache.counts) &&
+        cache.counts.length === chapterCount &&
+        cache.counts.every((count) => typeof count === 'number' && Number.isInteger(count) && count >= 0)
+      ) return cache.counts as number[];
+    }
+  } catch (error) {
+    console.warn('Could not read cached chapter page counts.', error);
+  }
+  return null;
+}
+
+export async function saveCachedChapterPages(path: string, layoutKey: string, counts: number[]): Promise<void> {
+  const uri = `${FileSystem.cacheDirectory}pages-${cacheKey(`${path}:${layoutKey}`)}.json`;
+  await FileSystem.writeAsStringAsync(uri, JSON.stringify({
+    version: PAGE_COUNT_CACHE_VERSION,
+    counts,
+  }));
 }
