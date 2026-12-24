@@ -1,0 +1,13 @@
+{
+  "expo": {
+    "name": "Page",
+    "slug": "page-reader",
+    "version": "1.0.0",
+    "orientation": "portrait",
+    "userInterfaceStyle": "light",
+    "platforms": ["android"],
+    "android": {
+      "package": "com.page.reader"
+    }
+  }
+}
