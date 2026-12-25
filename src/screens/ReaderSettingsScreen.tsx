@@ -25,9 +25,9 @@ import {
   type ReaderPreferences,
 } from '../readerPreferences';
 
-type Props = { book: Book; onBack: () => void };
+type Props = { book: Book; onBack: () => void; onSaved?: () => void };
 
-export function ReaderSettingsScreen({ book, onBack }: Props) {
+export function ReaderSettingsScreen({ book, onBack, onSaved }: Props) {
   const { colors, isDark } = useAppTheme();
   const [preferences, setPreferences] = useState(DEFAULT_READER_PREFERENCES);
   const [loading, setLoading] = useState(true);
@@ -51,10 +51,12 @@ export function ReaderSettingsScreen({ book, onBack }: Props) {
 
   const updatePreferences = (next: ReaderPreferences) => {
     setPreferences(next);
-    void saveReaderPreferences(book.uri, next).catch((error: unknown) => {
-      console.warn('Could not save reader preferences.', error);
-      Alert.alert('Settings not saved', 'Please try changing this reader setting again.');
-    });
+    void saveReaderPreferences(book.uri, next)
+      .then(() => onSaved?.())
+      .catch((error: unknown) => {
+        console.warn('Could not save reader preferences.', error);
+        Alert.alert('Settings not saved', 'Please try changing this reader setting again.');
+      });
   };
 
   return (

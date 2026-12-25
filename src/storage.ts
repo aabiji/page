@@ -9,6 +9,7 @@ const LOCATION_KEY = 'page.readingLocations';
 const SUPPORTED_EXTENSIONS = new Set(['epub', 'mobi', 'pdf']);
 const booksByFolder = new Map<string, Book[]>();
 const coverLoads = new Map<string, Promise<string | undefined>>();
+let refreshedCopyId = 0;
 
 export async function loadBooksFolder(): Promise<string | null> {
   return AsyncStorage.getItem(FOLDER_KEY);
@@ -139,11 +140,12 @@ export async function saveBookLocation(uri: string, href: string, page: number):
   await AsyncStorage.setItem(LOCATION_KEY, JSON.stringify(locations));
 }
 
-export async function copyBookToCache(book: Book): Promise<string> {
-  const safeName = `${book.format}-${cacheKey(book.uri)}.${book.format}`;
+export async function copyBookToCache(book: Book, refresh = false): Promise<string> {
+  const refreshSuffix = refresh ? `-${Date.now()}-${++refreshedCopyId}` : '';
+  const safeName = `${book.format}-${cacheKey(book.uri)}${refreshSuffix}.${book.format}`;
   const destination = `${FileSystem.cacheDirectory ?? ''}${safeName}`;
   const cachedFile = await FileSystem.getInfoAsync(destination);
-  if (!cachedFile.exists) {
+  if (refresh || !cachedFile.exists) {
     await FileSystem.copyAsync({ from: book.uri, to: destination });
   }
   return destination;

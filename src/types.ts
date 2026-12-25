@@ -19,5 +19,3 @@ export type OutlineItem = {
   page: number;
   level: number;
 };
-
-export const READER_PAGE_COUNT = 240;

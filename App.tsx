@@ -20,8 +20,11 @@ export default function App() {
   const [folderUri, setFolderUri] = useState<string | null>(null);
   const [readerPage, setReaderPage] = useState(1);
   const [readerHref, setReaderHref] = useState<string | undefined>();
+  const [readerNavigationRequest, setReaderNavigationRequest] = useState(0);
+  const [readerPreferencesRevision, setReaderPreferencesRevision] = useState(0);
   const [refreshToken, setRefreshToken] = useState(0);
   const [busy, setBusy] = useState(false);
+  const [readerSystemBarsVisible, setReaderSystemBarsVisible] = useState(true);
 
   useEffect(() => {
     screenOpacity.setValue(0);
@@ -93,8 +96,11 @@ export default function App() {
 
   return (
     <SafeAreaProvider>
-      <StatusBar style={isDark ? 'light' : 'dark'} />
-      <Animated.View key={screen?.name ?? 'initial'} style={{ flex: 1, opacity: screenOpacity }}>
+      <StatusBar
+        style={isDark ? 'light' : 'dark'}
+        hidden={screen?.name === 'reader' && !readerSystemBarsVisible}
+      />
+      <Animated.View style={{ flex: 1, opacity: screenOpacity }}>
       {screen === null ? (
         <View style={[styles.loading, { backgroundColor: colors.background }]}><ActivityIndicator size="large" color={colors.accent} /></View>
       ) : screen.name === 'setup' ? (
@@ -112,56 +118,65 @@ export default function App() {
           onBack={() => setScreen({ name: 'library' })}
           onSelectFolder={() => void chooseFolder()}
         />
-      ) : screen.name === 'reader' ? (
-        <ReaderScreen
-          book={screen.book}
-          initialPage={readerPage}
-          initialHref={readerHref}
-          onBack={() => setScreen({ name: 'library' })}
-          onOutline={(outline) => setScreen({ name: 'outline', book: screen.book, outline })}
-          onSettings={() => setScreen({ name: 'readerSettings', book: screen.book })}
-          onPageChange={setReaderPage}
-          onLocationChange={setReaderHref}
-        />
-      ) : screen.name === 'outline' ? (
-        <SafeAreaView style={[styles.readerPage, { backgroundColor: colors.background }]}>
-          <View style={styles.outlineHeader}>
-            <Pressable accessibilityLabel="Back to book" onPress={() => setScreen({ name: 'reader', book: screen.book })} style={styles.backButton}>
-              <MaterialCommunityIcons name="arrow-left" size={23} color={colors.textSecondary} />
-            </Pressable>
-            <Text style={[styles.outlineTitle, { color: colors.text }]}>Contents</Text>
-            <View style={styles.backButton} />
-          </View>
-          {screen.outline.length === 0 ? (
-            <View style={styles.outlineEmpty}>
-              <Text style={[styles.outlineMessage, { color: colors.textSecondary }]}>No contents</Text>
-            </View>
-          ) : (
-            <FlatList
-              style={styles.outlineList}
-              data={screen.outline}
-              keyExtractor={(item, index) => `${item.href ?? item.title}-${index}`}
-              contentContainerStyle={styles.outlineContent}
-              renderItem={({ item }) => (
-                <Pressable
-                  style={[styles.outlineItem, { paddingLeft: 16 + item.level * 18, borderBottomColor: colors.border }]}
-                  onPress={() => {
-                    setReaderPage(1);
-                    setReaderHref(item.href);
-                    setScreen({ name: 'reader', book: screen.book });
-                  }}
-                >
-                  <Text style={[styles.outlineItemText, { color: colors.textSecondary }]} numberOfLines={2}>{item.title}</Text>
+      // Keep the reader mounted under overlays so showing them doesn't reprocess the book.
+      ) : screen.name === 'reader' || screen.name === 'outline' || screen.name === 'readerSettings' ? (
+        <>
+          <ReaderScreen
+            book={screen.book}
+            initialPage={readerPage}
+            initialHref={readerHref}
+            navigationRequest={readerNavigationRequest}
+            preferencesRevision={readerPreferencesRevision}
+            onBack={() => setScreen({ name: 'library' })}
+            onOutline={(outline) => setScreen({ name: 'outline', book: screen.book, outline })}
+            onSettings={() => setScreen({ name: 'readerSettings', book: screen.book })}
+            onPageChange={setReaderPage}
+            onLocationChange={setReaderHref}
+            onSystemBarsVisibilityChange={setReaderSystemBarsVisible}
+          />
+          {screen.name === 'outline' ? (
+            <SafeAreaView style={[styles.readerPage, { backgroundColor: colors.background }]}>
+              <View style={styles.outlineHeader}>
+                <Pressable accessibilityLabel="Back to book" onPress={() => setScreen({ name: 'reader', book: screen.book })} style={styles.backButton}>
+                  <MaterialCommunityIcons name="arrow-left" size={23} color={colors.textSecondary} />
                 </Pressable>
+                <Text style={[styles.outlineTitle, { color: colors.text }]}>Contents</Text>
+                <View style={styles.backButton} />
+              </View>
+              {screen.outline.length === 0 ? (
+                <View style={styles.outlineEmpty}>
+                  <Text style={[styles.outlineMessage, { color: colors.textSecondary }]}>No contents</Text>
+                </View>
+              ) : (
+                <FlatList
+                  style={styles.outlineList}
+                  data={screen.outline}
+                  keyExtractor={(item, index) => `${item.href ?? item.title}-${index}`}
+                  contentContainerStyle={styles.outlineContent}
+                  renderItem={({ item }) => (
+                    <Pressable
+                      style={[styles.outlineItem, { paddingLeft: 16 + item.level * 18, borderBottomColor: colors.border }]}
+                      onPress={() => {
+                        setReaderPage(1);
+                        setReaderHref(item.href);
+                        setReaderNavigationRequest((request) => request + 1);
+                        setScreen({ name: 'reader', book: screen.book });
+                      }}
+                    >
+                      <Text style={[styles.outlineItemText, { color: colors.textSecondary }]} numberOfLines={2}>{item.title}</Text>
+                    </Pressable>
+                  )}
+                />
               )}
+            </SafeAreaView>
+          ) : screen.name === 'readerSettings' ? (
+            <ReaderSettingsScreen
+              book={screen.book}
+              onBack={() => setScreen({ name: 'reader', book: screen.book })}
+              onSaved={() => setReaderPreferencesRevision((revision) => revision + 1)}
             />
-          )}
-        </SafeAreaView>
-      ) : screen.name === 'readerSettings' ? (
-        <ReaderSettingsScreen
-          book={screen.book}
-          onBack={() => setScreen({ name: 'reader', book: screen.book })}
-        />
+          ) : null}
+        </>
       ) : (
         <View style={[styles.loading, { backgroundColor: colors.background }]}>
           <Text style={[styles.missingFolder, { color: colors.textSecondary }]}>Choose a book folder to continue.</Text>

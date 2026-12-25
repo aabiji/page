@@ -1,12 +1,11 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import { useKeepAwake } from 'expo-keep-awake';
+import { NavigationBar } from 'expo-navigation-bar';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Animated,
   ActivityIndicator,
   Alert,
-  BackHandler,
-  Dimensions,
   Pressable,
   StyleSheet,
   Text,
@@ -17,9 +16,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../appTheme';
 import {
   ensureTextChapter,
-  loadCachedChapterPages,
   readTextBook,
-  saveCachedChapterPages,
   type BookChapter,
 } from '../bookContent';
 import { copyBookToCache, saveBookLocation, saveBookProgress } from '../storage';
@@ -31,14 +28,29 @@ import {
 } from '../readerPreferences';
 import type { Book, OutlineItem } from '../types';
 
-const { width: screenWidth, height: screenHeight } = Dimensions.get('window');
-
 function settingsScript(settings: {
   fontSize: number;
   brightness: number;
   colors: { background: string; text: string; heading: string };
 }): string {
-  return `(()=>{const s=${JSON.stringify(settings)};const apply=()=>{const r=document.documentElement;if(!r)return false;r.style.setProperty('--reader-font-size',s.fontSize+'px');r.style.setProperty('--page-background',s.colors.background);r.style.setProperty('--page-text',s.colors.text);r.style.setProperty('--heading-text',s.colors.heading);r.style.setProperty('--reader-dim',String(1-s.brightness));return true;};if(!apply())document.addEventListener('DOMContentLoaded',apply,{once:true});})();true;`;
+  return `(() => {
+    const settings = ${JSON.stringify(settings)};
+    const apply = () => {
+      const root = document.documentElement;
+      if (!root) return;
+      root.style.setProperty('--reader-font-size', settings.fontSize + 'px');
+      root.style.setProperty('--page-background', settings.colors.background);
+      root.style.setProperty('--page-text', settings.colors.text);
+      root.style.setProperty('--heading-text', settings.colors.heading);
+      root.style.setProperty('--reader-dim', String(1 - settings.brightness));
+      if (window.PageReader) window.PageReader.setSettings(settings);
+    };
+    if (document.readyState === 'loading') {
+      document.addEventListener('DOMContentLoaded', apply, { once: true });
+    } else {
+      apply();
+    }
+  })();true;`;
 }
 
 function bookPageNumber(counts: number[], index: number, localPage: number): number {
@@ -50,30 +62,40 @@ type Props = {
   book: Book;
   initialPage: number;
   initialHref?: string;
+  navigationRequest: number;
+  preferencesRevision: number;
   onBack: () => void;
   onOutline: (outline: OutlineItem[]) => void;
   onSettings: () => void;
   onPageChange: (page: number) => void;
   onLocationChange: (href: string) => void;
+  onSystemBarsVisibilityChange: (visible: boolean) => void;
 };
 
 export function ReaderScreen({
-  book, initialPage, initialHref, onBack, onOutline, onSettings, onPageChange, onLocationChange,
+  book, initialPage, initialHref, navigationRequest, preferencesRevision,
+  onBack, onOutline, onSettings, onPageChange, onLocationChange,
+  onSystemBarsVisibilityChange,
 }: Props) {
   useKeepAwake();
   const { colors, isDark } = useAppTheme();
   const insets = useSafeAreaInsets();
   const webViewRef = useRef<WebView>(null);
+  // Refs keep bridge events synchronous without waiting for React state to commit.
   const chapterPages = useRef<number[]>([]);
-  const visibleChapterPages = useRef<number[]>([]);
-  const pageCountSave = useRef<Promise<void>>(Promise.resolve());
   const progressSave = useRef<Promise<void>>(Promise.resolve());
   const chapterIndexRef = useRef(0);
+  const nextUnprocessedChapterRef = useRef(0);
+  // Keep EPUB extraction serialized; doing several chapters concurrently stalls the JS thread.
+  const chapterPreparationQueue = useRef<Promise<void>>(Promise.resolve());
   const transitionRef = useRef(false);
   const pendingPage = useRef<number | null>(null);
   const pendingHref = useRef<string | null>(null);
+  const previousNavigationRequest = useRef(navigationRequest);
   const pageRef = useRef(initialPage);
+  const chapterNeedsReveal = useRef(true);
   const pageOpacity = useRef(new Animated.Value(0)).current;
+  const [chapterPositioning, setChapterPositioning] = useState(true);
   const [page, setPage] = useState(initialPage);
   const [pageCount, setPageCount] = useState(1);
   const [cachedBookPath, setCachedBookPath] = useState<string | null>(null);
@@ -95,30 +117,30 @@ export function ReaderScreen({
     colors: { background: readerTheme.background, text: readerTheme.text, heading: readerTheme.heading },
   };
   const initialSettingsScript = settingsScript(readerSettings);
-  const layoutKey = `${Math.round(screenWidth - 48)}x${Math.round(screenHeight - topHeight - bottomHeight - 48)}:font-${fontSize}:reader-v4`;
+
+  useEffect(() => {
+    onSystemBarsVisibilityChange(controlsVisible);
+  }, [controlsVisible, onSystemBarsVisibilityChange]);
+
+  useEffect(() => () => onSystemBarsVisibilityChange(true), [onSystemBarsVisibilityChange]);
 
   const recordChapterPages = useCallback((index: number, count: number) => {
     if (!Number.isInteger(count) || count < 1 || chapterPages.current[index] === count) return;
     chapterPages.current[index] = count;
-    if (cachedBookPath && controlsVisible) {
-      visibleChapterPages.current[index] = count;
-      const counts = [...chapterPages.current];
-      pageCountSave.current = pageCountSave.current
-        .catch(() => undefined)
-        .then(() => saveCachedChapterPages(cachedBookPath, layoutKey, counts))
-        .catch((error: unknown) => console.warn('Could not cache chapter page counts.', error));
-    }
-  }, [cachedBookPath, controlsVisible, layoutKey]);
+  }, []);
 
   const persistPage = useCallback(async (value: number, href?: string, index = chapterIndexRef.current) => {
     const save = progressSave.current
       .catch(() => undefined)
       .then(async () => {
-        const counts = chapterPages.current.map(
-          (count, chapter) => count || visibleChapterPages.current[chapter] || 0,
-        );
-        await saveBookProgress(book.uri, bookPageNumber(counts, index, value));
-        if (href) await saveBookLocation(book.uri, href, value);
+        const counts = chapterPages.current;
+        const savedPage = counts[index] > 0
+          ? Math.max(1, Math.min(Math.round(value), counts[index]))
+          : Math.max(1, Math.round(value));
+        if (counts.slice(0, index).every((count) => count > 0)) {
+          await saveBookProgress(book.uri, bookPageNumber(counts, index, savedPage));
+        }
+        if (href) await saveBookLocation(book.uri, href, savedPage);
       });
     progressSave.current = save;
     try {
@@ -136,6 +158,17 @@ export function ReaderScreen({
     onPageChange(next);
   }, [onPageChange, pageCount]);
 
+  const revealPositionedChapter = useCallback(() => {
+    if (!chapterNeedsReveal.current) return;
+    chapterNeedsReveal.current = false;
+    setChapterPositioning(false);
+    Animated.timing(pageOpacity, {
+      toValue: 1,
+      duration: 100,
+      useNativeDriver: true,
+    }).start();
+  }, [pageOpacity]);
+
   const showPage = useCallback((value: number, max = pageCount, save = false) => {
     const next = Math.max(1, Math.min(Math.round(value), max));
     updatePage(next, max);
@@ -143,10 +176,8 @@ export function ReaderScreen({
     if (save) void persistPage(next, chapters[chapterIndex]?.href);
   }, [chapterIndex, chapters, pageCount, persistPage, updatePage]);
 
-  // Every reader consumes a cached local file; SAF content URIs are not dependable in renderers.
   useEffect(() => {
     let active = true;
-    setPreferences(null);
     loadReaderPreferences(book.uri).then((saved) => {
       if (active) setPreferences(saved);
     }).catch((error: unknown) => {
@@ -155,8 +186,9 @@ export function ReaderScreen({
       if (active) setPreferences(DEFAULT_READER_PREFERENCES);
     });
     return () => { active = false; };
-  }, [book.uri]);
+  }, [book.uri, preferencesRevision]);
 
+  // SAF content URIs are not dependable in renderers, so read from a fresh local copy.
   useEffect(() => {
     let active = true;
     if (!preferences) {
@@ -175,31 +207,43 @@ export function ReaderScreen({
     transitionRef.current = false;
     setCachedBookPath(null);
     chapterPages.current = [];
-    visibleChapterPages.current = [];
     if (format === 'pdf') {
       setLoading(false);
       return () => { active = false; };
     }
-    // The saved page changes while reading; only a book change should reload its contents.
-    copyBookToCache(book).then(async (path) => {
+    copyBookToCache(book, true).then(async (path) => {
       if (!active) return;
       const content = await readTextBook(path, format);
       if (!active) return;
-      const counts = await loadCachedChapterPages(path, layoutKey, content.chapters.length);
-      if (!active) return;
-      chapterPages.current = counts ?? Array(content.chapters.length).fill(0);
-      visibleChapterPages.current = [...chapterPages.current];
-      setCachedBookPath(path);
       const index = initialHref
         ? Math.max(0, content.chapters.findIndex((chapter) => initialHref.split('#')[0] === chapter.href))
         : 0;
+      const prepared = new Set<string>();
+      for (const chapter of content.chapters.slice(0, 5)) {
+        await ensureTextChapter(path, format, chapter);
+        if (!active) return;
+        prepared.add(chapter.href);
+      }
+      const initialChapter = content.chapters[index];
+      if (initialChapter && !prepared.has(initialChapter.href)) {
+        await ensureTextChapter(path, format, initialChapter);
+        if (!active) return;
+        prepared.add(initialChapter.href);
+      }
+      chapterPages.current = Array(content.chapters.length).fill(0);
+      nextUnprocessedChapterRef.current = content.chapters.findIndex((chapter) => !prepared.has(chapter.href));
+      if (nextUnprocessedChapterRef.current < 0) {
+        nextUnprocessedChapterRef.current = content.chapters.length;
+      }
+      chapterPreparationQueue.current = Promise.resolve();
+      setCachedBookPath(path);
       const startPage = initialPage;
       setChapters(content.chapters);
-      setReadyChapterHrefs(new Set(content.chapters[0] ? [content.chapters[0].href] : []));
+      setReadyChapterHrefs(prepared);
       setOutline(content.outline);
       setChapterIndex(index);
       chapterIndexRef.current = index;
-      setPageCount(chapterPages.current[index] || 1);
+      setPageCount(1);
       setPage(startPage);
       pageRef.current = startPage;
       pendingHref.current = initialHref ?? null;
@@ -211,23 +255,42 @@ export function ReaderScreen({
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [book, layoutKey, preferences !== null]);
+  }, [book, preferences !== null]);
 
   useEffect(() => {
     webViewRef.current?.injectJavaScript(initialSettingsScript);
   }, [initialSettingsScript]);
 
-  useEffect(() => {
-    const subscription = BackHandler.addEventListener('hardwareBackPress', () => {
-      onBack();
-      return true;
-    });
-    return () => subscription.remove();
-  }, [onBack]);
+  const processNextUnprocessedChapter = useCallback(() => {
+    const format = book.format === 'pdf' ? null : book.format;
+    if (!cachedBookPath || !format) return;
+
+    let index = nextUnprocessedChapterRef.current;
+    while (index < chapters.length && readyChapterHrefs.has(chapters[index].href)) index += 1;
+    if (index >= chapters.length) {
+      nextUnprocessedChapterRef.current = chapters.length;
+      return;
+    }
+    nextUnprocessedChapterRef.current = index + 1;
+    const chapter = chapters[index];
+    chapterPreparationQueue.current = chapterPreparationQueue.current
+      .catch(() => undefined)
+      .then(() => ensureTextChapter(cachedBookPath, format, chapter))
+      .then(() => {
+        setReadyChapterHrefs((ready) => new Set([...ready, chapter.href]));
+      })
+      .catch((error: unknown) => {
+        console.warn('Could not prepare the next book chapter.', error);
+      });
+  }, [book.format, cachedBookPath, chapters, readyChapterHrefs]);
 
   const openChapter = useCallback((index: number, targetPage: number, href?: string) => {
     if (transitionRef.current || index < 0 || index >= chapters.length) return;
+    processNextUnprocessedChapter();
     transitionRef.current = true;
+    chapterNeedsReveal.current = true;
+    setChapterPositioning(true);
+    pageOpacity.setValue(0);
     const nextPage = targetPage < 1 ? 1 : targetPage;
     setChapterIndex(index);
     chapterIndexRef.current = index;
@@ -241,7 +304,27 @@ export function ReaderScreen({
     if (count === 0 ? targetPage === 1 : nextPage <= count) {
       void persistPage(nextPage, chapters[index].href);
     }
-  }, [chapters, onLocationChange, persistPage]);
+  }, [chapters, onLocationChange, pageOpacity, persistPage, processNextUnprocessedChapter]);
+
+  useEffect(() => {
+    if (previousNavigationRequest.current === navigationRequest) return;
+    previousNavigationRequest.current = navigationRequest;
+
+    const index = initialHref
+      ? Math.max(0, chapters.findIndex((chapter) => initialHref.split('#')[0] === chapter.href))
+      : 0;
+    if (index === chapterIndexRef.current) {
+      if (initialHref) {
+        webViewRef.current?.injectJavaScript(
+          `window.PageReader&&window.PageReader.goHref(${JSON.stringify(initialHref)});true;`,
+        );
+      } else {
+        showPage(1, pageCount, true);
+      }
+      return;
+    }
+    openChapter(index, 1, initialHref);
+  }, [chapters, initialHref, navigationRequest, openChapter, pageCount, showPage]);
 
   const turnPage = useCallback((direction: -1 | 1, currentCount = pageCount) => {
     if (transitionRef.current) return;
@@ -258,8 +341,8 @@ export function ReaderScreen({
   const onTextMessage = useCallback((event: { nativeEvent: { data: string } }) => {
     try {
       const message = JSON.parse(event.nativeEvent.data) as {
-        page?: number; pages?: number; commit?: boolean; ready?: boolean; edge?: -1 | 1;
-        turn?: -1 | 1; toggle?: boolean; navigate?: string; href?: string;
+        page?: number; pages?: number; commit?: boolean; ready?: boolean; swipe?: -1 | 1;
+        toggle?: boolean; navigate?: string; href?: string;
       };
       const index = chapterIndexRef.current;
       if (message.href && message.href !== chapters[index]?.href) return;
@@ -274,41 +357,34 @@ export function ReaderScreen({
         pendingHref.current = null;
         pendingPage.current = null;
         const command = href
-          ? `window.PageReader.goHref(${JSON.stringify(href)},false)`
-          : `window.PageReader.go(${targetPage === -1 ? message.pages : targetPage ?? pageRef.current},true,false)`;
+          ? `window.PageReader.goHref(${JSON.stringify(href)})`
+          : `window.PageReader.go(${targetPage === -1 ? message.pages : targetPage ?? pageRef.current},true)`;
         webViewRef.current?.injectJavaScript(
-          `if(window.PageReader){${settingsScript(readerSettings)}${command}}true;`,
+          `if(window.PageReader){${command}}true;`,
         );
+        transitionRef.current = false;
         return;
       }
       if (message.toggle) {
-        if (controlsVisible) {
-          visibleChapterPages.current = [...chapterPages.current];
-          chapterPages.current = Array(chapters.length).fill(0);
-        } else {
-          chapterPages.current = [...visibleChapterPages.current];
-        }
+        transitionRef.current = false;
         setControlsVisible((visible) => !visible);
         return;
       }
-      if (message.turn) {
-        turnPage(message.turn);
+      if (message.swipe && message.page && message.pages) {
+        transitionRef.current = false;
+        recordChapterPages(index, message.pages);
+        setPageCount(message.pages);
+        updatePage(message.page, message.pages);
+        turnPage(message.swipe, message.pages);
         return;
       }
       if (message.navigate) {
         const [path] = message.navigate.split('#');
         const index = chapters.findIndex((chapter) => chapter.href === path);
         if (index >= 0) openChapter(index, 1, message.navigate);
-      } else if (message.edge) {
-        transitionRef.current = false;
-        if (message.pages) {
-          recordChapterPages(index, message.pages);
-          setPageCount(message.pages);
-          if (message.page) updatePage(message.page, message.pages);
-        }
-        turnPage(message.edge, message.pages);
       } else if (message.page && message.pages) {
         transitionRef.current = false;
+        revealPositionedChapter();
         recordChapterPages(index, message.pages);
         setPageCount(message.pages);
         updatePage(message.page, message.pages);
@@ -319,7 +395,7 @@ export function ReaderScreen({
     } catch (error) {
       console.warn('Could not read reader page update.', error);
     }
-  }, [chapters, controlsVisible, onLocationChange, openChapter, persistPage, readerSettings, recordChapterPages, turnPage, updatePage]);
+  }, [chapters, onLocationChange, openChapter, persistPage, recordChapterPages, revealPositionedChapter, turnPage, updatePage]);
 
   const currentChapter = chapters[chapterIndex];
   useEffect(() => {
@@ -338,12 +414,13 @@ export function ReaderScreen({
       if (active) {
         setChapterError(error instanceof Error ? error.message : 'This chapter could not be prepared.');
         transitionRef.current = false;
+        revealPositionedChapter();
         Alert.alert('Could not open chapter', 'Please try opening this chapter again.');
       }
     });
 
     return () => { active = false; };
-  }, [book.format, cachedBookPath, currentChapter, preferences, readyChapterHrefs]);
+  }, [book.format, cachedBookPath, currentChapter, preferences, readyChapterHrefs, revealPositionedChapter]);
 
   const countsReady = chapters.length > 0 &&
     chapterPages.current.length === chapters.length && chapterPages.current.every((count) => count > 0);
@@ -351,12 +428,13 @@ export function ReaderScreen({
     .slice(0, chapters.length).reduce((total, count) => total + Math.max(count, 1), 0);
   const totalBookPages = textBookPages;
   const globalPage = bookPageNumber(chapterPages.current, chapterIndex, page);
-  const currentChapterCountReady = chapterPages.current[chapterIndex] > 0;
+  const globalPageReady = chapterPages.current.slice(0, chapterIndex).every((count) => count > 0);
   const readerAvailable = !!currentChapter;
   const pageCountReady = countsReady;
 
   return (
     <View style={[styles.screen, { backgroundColor: colors.background }]}>
+      <NavigationBar hidden={!controlsVisible} />
       {loading ? (
         <View style={styles.loading}><ActivityIndicator size="large" color={colors.accent} /></View>
       ) : book.format === 'pdf' ? (
@@ -368,8 +446,8 @@ export function ReaderScreen({
         </View>
       ) : currentChapter ? (
         <Animated.View style={[styles.readerArea, {
-          top: controlsVisible ? topHeight : 0,
-          bottom: controlsVisible ? bottomHeight : 0,
+          top: 0,
+          bottom: 0,
           opacity: pageOpacity,
         }]}>
           {readyChapterHrefs.has(currentChapter.href) ? (
@@ -384,21 +462,32 @@ export function ReaderScreen({
               allowFileAccessFromFileURLs
               scrollEnabled={false}
               onMessage={onTextMessage}
-              onLoadStart={() => pageOpacity.setValue(0)}
-              onLoadEnd={() => Animated.timing(pageOpacity, {
-                toValue: 1,
-                duration: 220,
-                useNativeDriver: true,
-              }).start()}
+              onError={({ nativeEvent }) => {
+                console.warn('Could not load book chapter in the reader.', nativeEvent.description);
+                setChapterError('This chapter could not be displayed.');
+                transitionRef.current = false;
+                revealPositionedChapter();
+                Alert.alert('Could not open chapter', 'Please try opening this chapter again.');
+              }}
+              onLoadStart={() => {
+                chapterNeedsReveal.current = true;
+                setChapterPositioning(true);
+                pageOpacity.setValue(0);
+              }}
             />
           ) : chapterError ? (
-            <View style={styles.loading}><Text style={[styles.errorText, { color: colors.textSecondary }]}>{chapterError}</Text></View>
+            <View style={styles.loading}><Text style={{ color: colors.textSecondary }}>{chapterError}</Text></View>
           ) : (
             <View style={styles.loading}><ActivityIndicator size="large" color={colors.accent} /></View>
           )}
+          {chapterPositioning && (
+            <View pointerEvents="none" style={[styles.chapterPositioning, { backgroundColor: readerTheme.background }]}>
+              <ActivityIndicator size="large" color={colors.accent} />
+            </View>
+          )}
         </Animated.View>
       ) : (
-        <View style={styles.loading}><Text style={[styles.errorText, { color: colors.textSecondary }]}>This book could not be rendered.</Text></View>
+        <View style={styles.loading}><Text style={{ color: colors.textSecondary }}>This book could not be rendered.</Text></View>
       )}
 
       {controlsVisible && (
@@ -423,9 +512,7 @@ export function ReaderScreen({
                 </Pressable>
               </View>
               <Text accessibilityLabel="Book progress" style={[styles.pageCount, { color: colors.textSecondary }]}>
-                {pageCountReady
-                  ? `${globalPage}/${totalBookPages}`
-                  : `${page}/${currentChapterCountReady ? pageCount : '…'}`}
+                {`${globalPageReady ? globalPage : '…'}/${pageCountReady ? totalBookPages : '…'}`}
               </Text>
             </View>
           )}
@@ -438,12 +525,12 @@ export function ReaderScreen({
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   readerArea: { position: 'absolute', left: 0, right: 0 },
+  chapterPositioning: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
   webView: { flex: 1, backgroundColor: '#fffefa' },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   pdfUnavailable: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 36 },
   pdfUnavailableTitle: { fontSize: 18, fontWeight: '600', textAlign: 'center' },
   pdfUnavailableText: { fontSize: 14, lineHeight: 21, textAlign: 'center', marginTop: 10 },
-  errorText: {},
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center' },
   topButton: { width: 40, height: 42, justifyContent: 'center', alignItems: 'center' },
   bookTitle: { flex: 1, fontSize: 14, fontWeight: '600', textAlign: 'center', marginHorizontal: 8 },

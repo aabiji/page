@@ -16,14 +16,14 @@ const COVER_COLORS = ['#c77d5d', '#668478', '#b09a65', '#77799a', '#b47470', '#5
 
 type Props = {
   book: Book;
-  progress: number;
+  page: number;
   index: number;
   colors: AppColors;
   onOpen: () => void;
   onDelete: () => void;
 };
 
-export function BookTile({ book, progress, index, colors, onOpen, onDelete }: Props) {
+export function BookTile({ book, page, index, colors, onOpen, onDelete }: Props) {
   const verticalOffset = useRef(new Animated.Value(0)).current;
   const responder = useRef(
     PanResponder.create({
@@ -58,7 +58,7 @@ export function BookTile({ book, progress, index, colors, onOpen, onDelete }: Pr
             )}
           </View>
           <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>{book.title}</Text>
-          <Text style={[styles.progress, { color: colors.subtle }]}>{Math.round(progress)}% read</Text>
+          <Text style={[styles.progress, { color: colors.subtle }]}>Page {Math.max(1, Math.round(page))}</Text>
         </Pressable>
       </Animated.View>
     </View>

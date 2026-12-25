@@ -15,7 +15,6 @@ import { useAppTheme } from '../appTheme';
 import { BookTile } from '../components/BookTile';
 import { deleteBook, getCachedBooks, listBooks, loadBookCover, loadProgress } from '../storage';
 import type { Book } from '../types';
-import { READER_PAGE_COUNT } from '../types';
 
 type Props = {
   folderUri: string;
@@ -112,7 +111,7 @@ export function LibraryScreen({ folderUri, onSettings, onOpenBook, refreshToken 
               book={item}
               colors={colors}
               index={index}
-              progress={Math.round(((progress[item.uri] ?? 1) / READER_PAGE_COUNT) * 100)}
+              page={progress[item.uri] ?? 1}
               onOpen={() => onOpenBook(item)}
               onDelete={() => setPendingDelete(item)}
             />
@@ -145,16 +144,13 @@ export function LibraryScreen({ folderUri, onSettings, onOpenBook, refreshToken 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#f7f7f2' },
   header: { paddingHorizontal: 24, paddingTop: 14, paddingBottom: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  eyebrow: { color: '#88958e', fontSize: 10, fontWeight: '700', letterSpacing: 1.7 },
   heading: { color: '#25312c', fontSize: 31, fontWeight: '700', letterSpacing: -0.8, marginTop: 4 },
   settingsButton: { width: 44, height: 44, borderRadius: 15, backgroundColor: '#e9eee9', alignItems: 'center', justifyContent: 'center' },
   grid: { paddingHorizontal: 22, paddingBottom: 30 },
   row: { justifyContent: 'space-between' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 42, paddingBottom: 50 },
-  emptyIcon: { width: 72, height: 72, backgroundColor: '#e6ede7', borderRadius: 24, alignItems: 'center', justifyContent: 'center', marginBottom: 18 },
   emptyTitle: { color: '#34483e', fontSize: 18, fontWeight: '600', textAlign: 'center' },
-  emptyText: { color: '#828d86', fontSize: 14, lineHeight: 21, textAlign: 'center', marginTop: 9 },
   scrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(22,31,26,0.38)' },
   sheet: { backgroundColor: '#fff', borderTopLeftRadius: 25, borderTopRightRadius: 25, paddingHorizontal: 25, paddingTop: 12, paddingBottom: 30 },
   handle: { width: 38, height: 4, borderRadius: 3, backgroundColor: '#d9dfdb', alignSelf: 'center', marginBottom: 23 },
