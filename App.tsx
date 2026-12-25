@@ -8,16 +8,15 @@ import { useAppTheme } from './src/appTheme';
 import { LibraryScreen } from './src/screens/LibraryScreen';
 import { ReaderScreen } from './src/screens/ReaderScreen';
 import { ReaderSettingsScreen } from './src/screens/ReaderSettingsScreen';
-import { SettingsScreen } from './src/screens/SettingsScreen';
 import { SetupScreen } from './src/screens/SetupScreen';
-import { loadBookLocation, loadBooksFolder, loadProgress, saveBooksFolder } from './src/storage';
+import { loadBookLocation, loadBooksFolders, loadProgress, saveBooksFolders } from './src/storage';
 import type { Book, Screen } from './src/types';
 
 export default function App() {
   const { colors, isDark } = useAppTheme();
   const screenOpacity = useRef(new Animated.Value(0)).current;
   const [screen, setScreen] = useState<Screen | null>(null);
-  const [folderUri, setFolderUri] = useState<string | null>(null);
+  const [folderUris, setFolderUris] = useState<string[]>([]);
   const [readerPage, setReaderPage] = useState(1);
   const [readerHref, setReaderHref] = useState<string | undefined>();
   const [readerNavigationRequest, setReaderNavigationRequest] = useState(0);
@@ -33,10 +32,10 @@ export default function App() {
 
   useEffect(() => {
     let active = true;
-    loadBooksFolder().then((uri) => {
+    loadBooksFolders().then((uris) => {
       if (active) {
-        setFolderUri(uri);
-        setScreen(uri ? { name: 'library' } : { name: 'setup' });
+        setFolderUris(uris);
+        setScreen(uris.length ? { name: 'library' } : { name: 'setup' });
       }
     }).catch((error: unknown) => {
       console.warn('Could not restore the selected books folder.', error);
@@ -56,10 +55,6 @@ export default function App() {
         setScreen({ name: 'reader', book: screen.book });
         return true;
       }
-      if (screen?.name === 'settings') {
-        setScreen({ name: 'library' });
-        return true;
-      }
       return false;
     });
     return () => subscription.remove();
@@ -70,15 +65,29 @@ export default function App() {
     try {
       const result = await FileSystem.StorageAccessFramework.requestDirectoryPermissionsAsync();
       if (!result.granted) return;
-      await saveBooksFolder(result.directoryUri);
-      setFolderUri(result.directoryUri);
+      const nextFolders = [...new Set([...folderUris, result.directoryUri])];
+      await saveBooksFolders(nextFolders);
+      setFolderUris(nextFolders);
       setRefreshToken((token) => token + 1);
-      setScreen({ name: 'library' });
+      if (screen?.name === 'setup') setScreen({ name: 'library' });
     } catch (error) {
       console.warn('Could not choose a books folder.', error);
       Alert.alert('Could not select folder', 'Please try choosing your book folder again.');
     } finally {
       setBusy(false);
+    }
+  };
+
+  const removeFolder = async (uri: string) => {
+    const nextFolders = folderUris.filter((folder) => folder !== uri);
+    try {
+      await saveBooksFolders(nextFolders);
+      setFolderUris(nextFolders);
+      setRefreshToken((token) => token + 1);
+      if (!nextFolders.length) setScreen({ name: 'setup' });
+    } catch (error) {
+      console.warn('Could not remove the books folder.', error);
+      Alert.alert('Could not remove folder', 'Please try again.');
     }
   };
 
@@ -105,20 +114,14 @@ export default function App() {
         <View style={[styles.loading, { backgroundColor: colors.background }]}><ActivityIndicator size="large" color={colors.accent} /></View>
       ) : screen.name === 'setup' ? (
         <SetupScreen onSelectFolder={() => void chooseFolder()} busy={busy} />
-      ) : screen.name === 'library' && folderUri ? (
+      ) : screen.name === 'library' && folderUris.length > 0 ? (
         <LibraryScreen
-          folderUri={folderUri}
+          folderUris={folderUris}
           refreshToken={refreshToken}
-          onSettings={() => setScreen({ name: 'settings' })}
+          onAddFolder={() => void chooseFolder()}
+          onRemoveFolder={(uri) => void removeFolder(uri)}
           onOpenBook={(book) => void openBook(book)}
         />
-      ) : screen.name === 'settings' && folderUri ? (
-        <SettingsScreen
-          folderUri={folderUri}
-          onBack={() => setScreen({ name: 'library' })}
-          onSelectFolder={() => void chooseFolder()}
-        />
-      // Keep the reader mounted under overlays so showing them doesn't reprocess the book.
       ) : screen.name === 'reader' || screen.name === 'outline' || screen.name === 'readerSettings' ? (
         <>
           <ReaderScreen
@@ -127,6 +130,7 @@ export default function App() {
             initialHref={readerHref}
             navigationRequest={readerNavigationRequest}
             preferencesRevision={readerPreferencesRevision}
+            active={screen.name === 'reader'}
             onBack={() => setScreen({ name: 'library' })}
             onOutline={(outline) => setScreen({ name: 'outline', book: screen.book, outline })}
             onSettings={() => setScreen({ name: 'readerSettings', book: screen.book })}

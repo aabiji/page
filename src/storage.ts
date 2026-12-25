@@ -3,7 +3,8 @@ import * as FileSystem from 'expo-file-system/legacy';
 import { cacheKey, readEpubCover } from './bookContent';
 import type { Book } from './types';
 
-const FOLDER_KEY = 'page.booksFolder';
+const FOLDERS_KEY = 'page.booksFolders';
+const LEGACY_FOLDER_KEY = 'page.booksFolder';
 const PROGRESS_KEY = 'page.readingProgress';
 const LOCATION_KEY = 'page.readingLocations';
 const SUPPORTED_EXTENSIONS = new Set(['epub', 'mobi', 'pdf']);
@@ -11,15 +12,41 @@ const booksByFolder = new Map<string, Book[]>();
 const coverLoads = new Map<string, Promise<string | undefined>>();
 let refreshedCopyId = 0;
 
-export async function loadBooksFolder(): Promise<string | null> {
-  return AsyncStorage.getItem(FOLDER_KEY);
+export async function loadBooksFolders(): Promise<string[]> {
+  const storedFolders = await AsyncStorage.getItem(FOLDERS_KEY);
+  if (storedFolders) {
+    try {
+      const parsed: unknown = JSON.parse(storedFolders);
+      if (Array.isArray(parsed)) {
+        return [...new Set(parsed.filter((uri): uri is string => typeof uri === 'string' && uri.length > 0))];
+      }
+    } catch (error) {
+      console.warn('Could not read saved books folders.', error);
+    }
+  }
+  const legacyFolder = await AsyncStorage.getItem(LEGACY_FOLDER_KEY);
+  if (!legacyFolder) return [];
+  await saveBooksFolders([legacyFolder]);
+  return [legacyFolder];
 }
 
-export async function saveBooksFolder(uri: string): Promise<void> {
-  await AsyncStorage.setItem(FOLDER_KEY, uri);
+export async function saveBooksFolders(uris: string[]): Promise<void> {
+  await AsyncStorage.setItem(FOLDERS_KEY, JSON.stringify([...new Set(uris)]));
 }
 
-export async function listBooks(folderUri: string): Promise<Book[]> {
+export async function listBooks(folderUris: string[]): Promise<Book[]> {
+  const foldersKey = JSON.stringify(folderUris);
+  const booksByUri = new Map<string, Book>();
+  for (const folderUri of folderUris) {
+    const books = await listFolderBooks(folderUri);
+    for (const book of books) booksByUri.set(book.uri, book);
+  }
+  const books = [...booksByUri.values()].sort((a, b) => a.title.localeCompare(b.title));
+  booksByFolder.set(foldersKey, books);
+  return books.map((book) => ({ ...book }));
+}
+
+async function listFolderBooks(folderUri: string): Promise<Book[]> {
   const entries = await FileSystem.StorageAccessFramework.readDirectoryAsync(folderUri);
   const previousBooks = new Map((booksByFolder.get(folderUri) ?? []).map((book) => [book.uri, book]));
   const books = entries
@@ -41,8 +68,8 @@ export async function listBooks(folderUri: string): Promise<Book[]> {
   return books.map((book) => ({ ...book }));
 }
 
-export function getCachedBooks(folderUri: string): Book[] | null {
-  const books = booksByFolder.get(folderUri);
+export function getCachedBooks(folderUris: string[]): Book[] | null {
+  const books = booksByFolder.get(JSON.stringify(folderUris));
   return books ? books.map((book) => ({ ...book })) : null;
 }
 

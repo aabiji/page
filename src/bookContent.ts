@@ -3,7 +3,7 @@ import { DecodeUTF8, Inflate, strFromU8 } from 'fflate';
 import type { OutlineItem } from './types';
 
 // EPUB/HTML parsing lives here; each chapter is stored as a separate WebView document.
-export type BookChapter = { href: string; uri: string };
+export type BookChapter = { href: string; uri: string; weight: number };
 export type TextBookContent = { chapters: BookChapter[]; outline: OutlineItem[] };
 
 type ZipEntry = { name: string; flags: number; method: number; size: number; offset: number };
@@ -187,7 +187,7 @@ function htmlPage(body: string, href: string): string {
       position: absolute;
       inset: 24px;
       overflow: hidden;
-      touch-action: none;
+      touch-action: pan-y;
     }
 
     #reader {
@@ -200,6 +200,8 @@ function htmlPage(body: string, href: string): string {
       color: var(--page-text) !important;
       transform: translate3d(0, 0, 0);
       will-change: transform;
+      -webkit-user-select: text;
+      user-select: text;
     }
 
     #reader p {
@@ -250,9 +252,11 @@ function htmlPage(body: string, href: string): string {
       var pendingCommit = false;
       var activePage = 1;
       var currentOffset = 0;
-      var startX = 0;
-      var startY = 0;
-      var startTime = 0;
+      var totalPages = 1;
+      var pointerGesture = null;
+      var suppressClickUntil = 0;
+      var pendingSelectionTimer;
+      var lastSelection = '';
       var href = ${chapterHref};
 
       function pageWidth() {
@@ -267,7 +271,12 @@ function htmlPage(body: string, href: string): string {
       }
 
       function pageCount() {
-        return Math.max(1, Math.ceil((reader.scrollWidth - 1) / pageWidth()));
+        return totalPages;
+      }
+
+      function measurePageCount() {
+        totalPages = Math.max(1, Math.ceil((reader.scrollWidth - 1) / pageWidth()));
+        return totalPages;
       }
 
       function post(message) {
@@ -276,6 +285,10 @@ function htmlPage(body: string, href: string): string {
 
       function currentPage() {
         return activePage;
+      }
+
+      function isInteractiveTarget(target) {
+        return target instanceof Element && !!target.closest('a,button,input,select,textarea');
       }
 
       function report(commit) {
@@ -327,35 +340,80 @@ function htmlPage(body: string, href: string): string {
         go(Math.floor(targetLeft / pageWidth()) + 1, true);
       }
 
-      clip.addEventListener('touchstart', function (event) {
-        startX = event.changedTouches[0].clientX;
-        startY = event.changedTouches[0].clientY;
-        startTime = event.timeStamp;
-      }, { passive: true });
+      clip.addEventListener('pointerdown', function (event) {
+        if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
+        var selection = window.getSelection();
+        if (selection && selection.rangeCount) selection.removeAllRanges();
+        window.PageReaderSelectionRange = null;
+        lastSelection = '';
+        pointerGesture = {
+          id: event.pointerId,
+          x: event.clientX,
+          y: event.clientY,
+          time: event.timeStamp,
+          interactive: isInteractiveTarget(event.target)
+        };
+      }, true);
 
-      clip.addEventListener('touchend', function (event) {
-        var deltaX = event.changedTouches[0].clientX - startX;
-        var deltaY = event.changedTouches[0].clientY - startY;
+      document.addEventListener('pointerup', function (event) {
+        if (!pointerGesture || pointerGesture.id !== event.pointerId) return;
+        var gesture = pointerGesture;
+        pointerGesture = null;
+        var deltaX = event.clientX - gesture.x;
+        var deltaY = event.clientY - gesture.y;
+        var elapsed = event.timeStamp - gesture.time;
+        var selection = window.getSelection();
 
-        if (Math.abs(deltaX) >= 40 && Math.abs(deltaX) > Math.abs(deltaY)) {
-          if (!event.target.closest('a, button')) {
-            post({ swipe: deltaX < 0 ? 1 : -1, page: currentPage(), pages: pageCount(), href: href });
+        if (selection && selection.toString().trim()) return;
+        if (Math.abs(deltaX) >= 24 && Math.abs(deltaX) > Math.abs(deltaY) * 1.15) {
+          if (gesture.interactive || isInteractiveTarget(event.target)) {
+            suppressClickUntil = Date.now() + 200;
           }
-          return;
+          post({ swipe: deltaX < 0 ? 1 : -1, page: currentPage(), pages: pageCount(), href: href });
+        } else if (
+          Math.abs(deltaX) < 16 &&
+          Math.abs(deltaY) < 16 &&
+          elapsed < 350 &&
+          !isInteractiveTarget(event.target)
+        ) {
+          post({ toggle: true, href: href });
         }
-        if (
-          Math.abs(deltaX) < 24 &&
-          Math.abs(deltaY) < 24 &&
-          event.timeStamp - startTime < 500 &&
-          !event.target.closest('a, button')
-        ) post({ toggle: true, href: href });
-      }, { passive: true });
+      }, true);
+
+      document.addEventListener('pointercancel', function (event) {
+        if (pointerGesture && pointerGesture.id === event.pointerId) pointerGesture = null;
+      }, true);
+
+      document.addEventListener('click', function (event) {
+        if (Date.now() >= suppressClickUntil) return;
+        suppressClickUntil = 0;
+        event.preventDefault();
+        event.stopImmediatePropagation();
+      }, true);
+
+      document.addEventListener('selectionchange', function () {
+        clearTimeout(pendingSelectionTimer);
+        pendingSelectionTimer = setTimeout(function () {
+          var selection = window.getSelection();
+          var selectedText = selection ? selection.toString() : '';
+          if (!selectedText.trim()) {
+            lastSelection = '';
+            return;
+          }
+          if (!selection || !selection.rangeCount) return;
+          window.PageReaderSelectionRange = selection.getRangeAt(0).cloneRange();
+          if (selectedText === lastSelection) return;
+          lastSelection = selectedText;
+          post({ selection: selectedText, href: href });
+        }, 300);
+      });
 
       window.addEventListener('resize', function () {
         var page = currentPage();
         layout();
         window.requestAnimationFrame(function () {
           window.requestAnimationFrame(function () {
+            measurePageCount();
             go(page, false);
           });
         });
@@ -379,21 +437,58 @@ function htmlPage(body: string, href: string): string {
         layout();
         window.requestAnimationFrame(function () {
           window.requestAnimationFrame(function () {
+            measurePageCount();
             go(page, false);
           });
         });
+      }
+
+      function highlightSelection(expectedText) {
+        try {
+          var range = window.PageReaderSelectionRange;
+          if (!range || range.toString() !== expectedText) throw new Error('The selected text changed.');
+          var walker = document.createTreeWalker(reader, NodeFilter.SHOW_TEXT);
+          var textNodes = [];
+          var node;
+          while ((node = walker.nextNode())) {
+            if (range.intersectsNode(node)) textNodes.push(node);
+          }
+          textNodes.forEach(function (textNode) {
+            var text = textNode.nodeValue || '';
+            var start = textNode === range.startContainer ? range.startOffset : 0;
+            var end = textNode === range.endContainer ? range.endOffset : text.length;
+            if (end <= start || (textNode.parentElement && textNode.parentElement.closest('mark'))) return;
+            var selectedNode = textNode;
+            if (end < selectedNode.length) selectedNode.splitText(end);
+            if (start > 0) selectedNode = selectedNode.splitText(start);
+            var mark = document.createElement('mark');
+            mark.style.backgroundColor = '#ffeb3b';
+            mark.style.color = 'inherit';
+            selectedNode.parentNode.replaceChild(mark, selectedNode);
+            mark.appendChild(selectedNode);
+          });
+          window.PageReaderSelectionRange = null;
+          var selection = window.getSelection();
+          if (selection) selection.removeAllRanges();
+          post({ highlighted: true, href: href });
+          return true;
+        } catch (error) {
+          post({ highlightError: true, href: href });
+          return false;
+        }
       }
 
       layout();
       window.PageReader = {
         go: go,
         goHref: goToHref,
-        setSettings: applySettings
+        setSettings: applySettings,
+        highlight: highlightSelection
       };
 
       function announceReady() {
         layout();
-        post({ ready: true, pages: pageCount(), href: href });
+        post({ ready: true, pages: measurePageCount(), href: href });
       }
 
       function waitForLayout() {
@@ -425,6 +520,16 @@ function htmlPage(body: string, href: string): string {
       } else {
         window.addEventListener('load', waitForLayout, { once: true });
       }
+
+      Array.from(document.images).forEach(function (image) {
+        image.addEventListener('load', function () {
+          window.requestAnimationFrame(function () {
+            var page = currentPage();
+            measurePageCount();
+            go(page, false);
+          });
+        });
+      });
     }());
   </script>
 </body>
@@ -572,7 +677,11 @@ export async function readEpub(path: string): Promise<TextBookContent> {
 
   const outline = await epubOutline(path, entries, manifest, names, opf, opfPath);
   // Return the spine immediately; chapter HTML and images are prepared on demand.
-  const chapters = names.map((name) => ({ href: name, uri: chapterUri(path, name) }));
+  const chapters = names.map((name) => ({
+    href: name,
+    uri: chapterUri(path, name),
+    weight: Math.max(1, entries.get(name)?.size ?? 1),
+  }));
   return { chapters, outline };
 }
 
@@ -688,26 +797,42 @@ function readUint32(bytes: Uint8Array, offset: number): number {
 }
 
 function decompressPalmDoc(input: Uint8Array): string {
-  let text = '';
+  const chunks: string[] = [];
+  const chunk: number[] = [];
+  const recent = new Array<number>(2048);
+  let outputLength = 0;
+  const append = (code: number) => {
+    chunk.push(code);
+    recent[outputLength % recent.length] = code;
+    outputLength += 1;
+    if (chunk.length === 8192) chunks.push(String.fromCharCode(...chunk.splice(0)));
+  };
   for (let index = 0; index < input.length;) {
     const byte = input[index++];
 
     // PalmDOC combines literal bytes, short literal runs, and back-references.
-    if (byte === 0) text += ' ';
+    if (byte === 0) append(32);
     else if (byte <= 8) {
       for (let count = 0; count < byte && index < input.length; count++) {
-        text += String.fromCharCode(input[index++]);
+        append(input[index++]);
       }
-    } else if (byte <= 0x7f) text += String.fromCharCode(byte);
-    else if (byte >= 0xc0) text += ` ${String.fromCharCode(byte ^ 0x80)}`;
+    } else if (byte <= 0x7f) append(byte);
+    else if (byte >= 0xc0) {
+      append(32);
+      append(byte ^ 0x80);
+    }
     else if (index < input.length) {
       const next = input[index++];
       const distance = ((byte & 3) << 8) + next;
-      const length = ((byte >> 2) & 7) + 3;
-      for (let count = 0; count < length; count++) text += text[text.length - distance] ?? '';
+      const runLength = ((byte >> 2) & 7) + 3;
+      for (let count = 0; count < runLength; count++) {
+        const sourceIndex = outputLength - distance;
+        if (distance > 0 && sourceIndex >= 0) append(recent[sourceIndex % recent.length]);
+      }
     }
   }
-  return text;
+  if (chunk.length) chunks.push(String.fromCharCode(...chunk));
+  return chunks.join('');
 }
 
 function escapeHtml(value: string): string {
@@ -718,32 +843,46 @@ function escapeHtml(value: string): string {
 }
 
 async function readMobi(path: string): Promise<TextBookContent> {
-  const base64 = await FileSystem.readAsStringAsync(path, { encoding: FileSystem.EncodingType.Base64 });
-  const bytes = fromBase64(base64);
+  const fileInfo = await FileSystem.getInfoAsync(path);
+  if (!fileInfo.exists || !fileInfo.size) throw new Error('This MOBI file is empty.');
   let header = -1;
-  for (let index = 0; index < bytes.length - 4; index++) {
-    if (bytes[index] === 0x4d && bytes[index + 1] === 0x4f &&
-      bytes[index + 2] === 0x42 && bytes[index + 3] === 0x49) {
-      header = index - 16;
-      break;
+  for (let position = 0; position < fileInfo.size; position += CHUNK_SIZE) {
+    const length = Math.min(CHUNK_SIZE + 3, fileInfo.size - position);
+    const chunk = await readRange(path, position, length);
+    for (let index = 0; index < chunk.length - 3; index++) {
+      if (chunk[index] === 0x4d && chunk[index + 1] === 0x4f &&
+        chunk[index + 2] === 0x42 && chunk[index + 3] === 0x49) {
+        header = position + index - 16;
+        break;
+      }
     }
+    if (header >= 0) break;
   }
   if (header < 0) throw new Error('This MOBI file has no readable MOBI header.');
-  const compression = readUint16(bytes, header);
-  const textLength = readUint32(bytes, header + 4);
-  const recordCount = readUint16(bytes, header + 8);
-  let text = '';
+  const metadata = await readRange(path, header, 16);
+  const compression = readUint16(metadata, 0);
+  const textLength = readUint32(metadata, 4);
+  const recordCount = readUint16(metadata, 8);
+  const recordTable = await readRange(path, 78, Math.max(0, Math.min(fileInfo.size - 78, (recordCount + 2) * 8)));
+  if (recordTable.length < (recordCount + 1) * 8) {
+    throw new Error('This MOBI file has a damaged record table.');
+  }
+  const textChunks: string[] = [];
 
   // MOBI text is stored as sequential Palm database records after its header.
   for (let record = 1; record <= recordCount; record++) {
-    const table = 78 + record * 8;
-    if (table + 8 > bytes.length) break;
-    const start = readUint32(bytes, table);
-    const end = table + 16 <= bytes.length ? readUint32(bytes, table + 8) : bytes.length;
-    const data = bytes.subarray(start, Math.min(end, bytes.length));
-    text += compression === 2 ? decompressPalmDoc(data) : strFromU8(data);
+    const start = readUint32(recordTable, record * 8);
+    const end = recordTable.length >= (record + 2) * 8
+      ? readUint32(recordTable, (record + 1) * 8)
+      : fileInfo.size;
+    if (start > end || end > fileInfo.size) {
+      throw new Error('This MOBI file has an invalid text record.');
+    }
+    const data = await readRange(path, start, end - start);
+    textChunks.push(compression === 2 ? decompressPalmDoc(data) : strFromU8(data));
+    if (record % 2 === 0) await new Promise<void>((resolve) => setTimeout(resolve, 0));
   }
-  const paragraphs = text.slice(0, textLength).split(/\r?\n\s*\r?\n|\r{2,}/).filter((value) => value.trim());
+  const text = textChunks.join('').slice(0, textLength);
   const chapters: BookChapter[] = [];
   let batch = '';
 
@@ -752,14 +891,22 @@ async function readMobi(path: string): Promise<TextBookContent> {
     if (!batch) return;
     const href = `mobi-${chapters.length}`;
     const body = batch.split(/\n\n/).map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('');
-    chapters.push({ href, uri: await saveHtml(path, href, htmlPage(body, href)) });
+    chapters.push({ href, uri: await saveHtml(path, href, htmlPage(body, href)), weight: batch.length });
     batch = '';
   };
 
-  for (const paragraph of paragraphs) {
+  const appendParagraph = async (paragraph: string) => {
+    if (!paragraph.trim()) return;
     if (batch.length + paragraph.length > CHAPTER_SIZE) await saveBatch();
     batch += `${paragraph}\n\n`;
+  };
+  const paragraphSeparator = /\r?\n\s*\r?\n|\r{2,}/g;
+  let paragraphStart = 0;
+  for (const match of text.matchAll(paragraphSeparator)) {
+    await appendParagraph(text.slice(paragraphStart, match.index));
+    paragraphStart = match.index + match[0].length;
   }
+  await appendParagraph(text.slice(paragraphStart));
   await saveBatch();
   return { chapters, outline: [] };
 }

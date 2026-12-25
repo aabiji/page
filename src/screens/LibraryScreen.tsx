@@ -13,28 +13,30 @@ import {
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme } from '../appTheme';
 import { BookTile } from '../components/BookTile';
-import { deleteBook, getCachedBooks, listBooks, loadBookCover, loadProgress } from '../storage';
+import { deleteBook, folderLabel, getCachedBooks, listBooks, loadBookCover, loadProgress } from '../storage';
 import type { Book } from '../types';
 
 type Props = {
-  folderUri: string;
-  onSettings: () => void;
+  folderUris: string[];
+  onAddFolder: () => void;
+  onRemoveFolder: (uri: string) => void;
   onOpenBook: (book: Book) => void;
   refreshToken: number;
 };
 
-export function LibraryScreen({ folderUri, onSettings, onOpenBook, refreshToken }: Props) {
+export function LibraryScreen({ folderUris, onAddFolder, onRemoveFolder, onOpenBook, refreshToken }: Props) {
   const { colors } = useAppTheme();
   const [books, setBooks] = useState<Book[]>([]);
   const [progress, setProgress] = useState<Record<string, number>>({});
   const [loading, setLoading] = useState(true);
   const [pendingDelete, setPendingDelete] = useState<Book | null>(null);
+  const [foldersVisible, setFoldersVisible] = useState(false);
   const coverGeneration = useRef(0);
 
   const refresh = useCallback(async () => {
-    if (!getCachedBooks(folderUri)) setLoading(true);
+    if (!getCachedBooks(folderUris)) setLoading(true);
     try {
-      const [nextBooks, nextProgress] = await Promise.all([listBooks(folderUri), loadProgress()]);
+      const [nextBooks, nextProgress] = await Promise.all([listBooks(folderUris), loadProgress()]);
       setBooks(nextBooks);
       setProgress(nextProgress);
       setLoading(false);
@@ -55,22 +57,22 @@ export function LibraryScreen({ folderUri, onSettings, onOpenBook, refreshToken 
         })();
       });
     } catch (error) {
-      Alert.alert('Could not open this folder', 'Check that Page still has access to the selected folder, then choose it again in Settings.');
-      console.warn('Could not read the selected books folder.', error);
+      Alert.alert('Could not open book folders', 'Check that Page still has access to the selected folders, then choose them again.');
+      console.warn('Could not read the selected books folders.', error);
     } finally {
       setLoading(false);
     }
-  }, [folderUri]);
+  }, [folderUris]);
 
   useEffect(() => {
-    const cachedBooks = getCachedBooks(folderUri);
+    const cachedBooks = getCachedBooks(folderUris);
     if (cachedBooks) {
       setBooks(cachedBooks);
       setLoading(false);
     }
     void refresh();
     return () => { coverGeneration.current += 1; };
-  }, [folderUri, refresh, refreshToken]);
+  }, [folderUris, refresh, refreshToken]);
 
   const confirmDelete = async () => {
     if (!pendingDelete) return;
@@ -89,8 +91,8 @@ export function LibraryScreen({ folderUri, onSettings, onOpenBook, refreshToken 
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
       <View style={styles.header}>
         <Text style={[styles.heading, { color: colors.text }]}>Books</Text>
-        <Pressable accessibilityLabel="Settings" accessibilityRole="button" onPress={onSettings} style={[styles.settingsButton, { backgroundColor: colors.surfaceMuted }]}>
-          <MaterialCommunityIcons name="cog-outline" size={23} color={colors.textSecondary} />
+        <Pressable accessibilityLabel="Manage book folders" accessibilityRole="button" onPress={() => setFoldersVisible(true)} style={[styles.settingsButton, { backgroundColor: colors.surfaceMuted }]}>
+          <MaterialCommunityIcons name="folder-multiple-outline" size={23} color={colors.textSecondary} />
         </Pressable>
       </View>
       {loading ? (
@@ -137,14 +139,48 @@ export function LibraryScreen({ folderUri, onSettings, onOpenBook, refreshToken 
           </Pressable>
         </Pressable>
       </Modal>
+      <Modal transparent animationType="slide" visible={foldersVisible} onRequestClose={() => setFoldersVisible(false)}>
+        <Pressable style={styles.scrim} onPress={() => setFoldersVisible(false)}>
+          <Pressable style={[styles.folderSheet, { backgroundColor: colors.surface }]} onPress={() => undefined}>
+            <View style={styles.handle} />
+            <View style={styles.folderHeader}>
+              <Text style={[styles.sheetTitle, { color: colors.text }]}>Book folders</Text>
+              <Pressable accessibilityLabel="Close folders" onPress={() => setFoldersVisible(false)} style={styles.closeButton}>
+                <MaterialCommunityIcons name="close" size={22} color={colors.textSecondary} />
+              </Pressable>
+            </View>
+            <FlatList
+              data={folderUris}
+              keyExtractor={(uri) => uri}
+              renderItem={({ item }) => (
+                <View style={[styles.folderRow, { borderBottomColor: colors.border }]}>
+                  <MaterialCommunityIcons name="folder-outline" size={21} color={colors.accent} />
+                  <Text style={[styles.folderName, { color: colors.textSecondary }]} numberOfLines={2}>{folderLabel(item)}</Text>
+                  <Pressable accessibilityLabel={`Remove ${folderLabel(item)}`} onPress={() => onRemoveFolder(item)} style={styles.removeFolder}>
+                    <MaterialCommunityIcons name="delete-outline" size={21} color={colors.danger} />
+                  </Pressable>
+                </View>
+              )}
+            />
+            <Pressable
+              accessibilityRole="button"
+              onPress={onAddFolder}
+              style={[styles.addFolderButton, { backgroundColor: colors.accent }]}
+            >
+              <MaterialCommunityIcons name="folder-plus-outline" size={20} color="#fff" />
+              <Text style={styles.addFolderText}>Add folder</Text>
+            </Pressable>
+          </Pressable>
+        </Pressable>
+      </Modal>
     </SafeAreaView>
   );
 }
 
 const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#f7f7f2' },
-  header: { paddingHorizontal: 24, paddingTop: 14, paddingBottom: 20, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  heading: { color: '#25312c', fontSize: 31, fontWeight: '700', letterSpacing: -0.8, marginTop: 4 },
+  header: { paddingHorizontal: 24, paddingTop: 10, paddingBottom: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  heading: { color: '#25312c', fontSize: 18, fontWeight: '600', letterSpacing: -0.3, marginTop: 4 },
   settingsButton: { width: 44, height: 44, borderRadius: 15, backgroundColor: '#e9eee9', alignItems: 'center', justifyContent: 'center' },
   grid: { paddingHorizontal: 22, paddingBottom: 30 },
   row: { justifyContent: 'space-between' },
@@ -160,4 +196,12 @@ const styles = StyleSheet.create({
   deleteText: { color: '#fff', fontSize: 15, fontWeight: '600' },
   cancelButton: { height: 48, justifyContent: 'center', alignItems: 'center', marginTop: 7 },
   cancelText: { color: '#506057', fontSize: 15, fontWeight: '600' },
+  folderSheet: { backgroundColor: '#fff', maxHeight: '80%', borderTopLeftRadius: 25, borderTopRightRadius: 25, paddingHorizontal: 22, paddingTop: 12, paddingBottom: 24 },
+  folderHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
+  closeButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  folderRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, gap: 12 },
+  folderName: { flex: 1, fontSize: 14 },
+  removeFolder: { width: 42, height: 44, justifyContent: 'center', alignItems: 'center' },
+  addFolderButton: { height: 49, borderRadius: 13, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 9, marginTop: 16 },
+  addFolderText: { color: '#fff', fontSize: 15, fontWeight: '600' },
 });

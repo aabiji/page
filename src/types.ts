@@ -8,7 +8,6 @@ export type Book = {
 export type Screen =
   | { name: 'setup' }
   | { name: 'library' }
-  | { name: 'settings' }
   | { name: 'reader'; book: Book }
   | { name: 'outline'; book: Book; outline: OutlineItem[] }
   | { name: 'readerSettings'; book: Book };
