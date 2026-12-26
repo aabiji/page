@@ -5,9 +5,25 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "platforms": ["android"],
+    "icon": "./assets/images/app-icon.png",
+    "splash": {
+      "image": "./assets/images/splash.png",
+      "resizeMode": "contain",
+      "backgroundColor": "#2b184d"
+    },
+    "platforms": [
+      "android"
+    ],
     "android": {
-      "package": "com.page.reader"
-    }
+      "package": "com.page.reader",
+      "icon": "./assets/images/app-icon.png",
+      "adaptiveIcon": {
+        "foregroundImage": "./assets/images/app-icon.png",
+        "backgroundColor": "#2b184d"
+      }
+    },
+    "plugins": [
+      "expo-font"
+    ]
   }
 }

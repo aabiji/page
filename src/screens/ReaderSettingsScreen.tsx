@@ -1,4 +1,4 @@
-import { MaterialCommunityIcons } from '@expo/vector-icons';
+import { ArrowLeft } from 'lucide-react-native';
 import Slider from '@react-native-community/slider';
 import { useEffect, useState } from 'react';
 import {
@@ -12,6 +12,7 @@ import {
 } from 'react-native';
 import { SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme } from '../appTheme';
+import { APP_FONT } from '../appTypography';
 import type { Book } from '../types';
 import {
   DEFAULT_READER_PREFERENCES,
@@ -65,7 +66,7 @@ export function ReaderSettingsScreen({ book, onBack, onSaved }: Props) {
           onPress={onBack}
           style={({ pressed }) => [styles.back, pressed && { backgroundColor: colors.surfaceMuted }]}
         >
-          <MaterialCommunityIcons name="arrow-left" size={23} color={colors.textSecondary} />
+          <ArrowLeft size={23} color={colors.textSecondary} />
         </Pressable>
         <Text style={[styles.heading, { color: colors.text }]}>Reader settings</Text>
         <View style={styles.back} />
@@ -94,7 +95,7 @@ export function ReaderSettingsScreen({ book, onBack, onSaved }: Props) {
                   onValueChange={(fontSize) => setPreferences((current) => ({ ...current, fontSize }))}
                   onSlidingComplete={(fontSize) => updatePreferences({ ...preferences, fontSize })}
                   minimumTrackTintColor={colors.accent}
-                  maximumTrackTintColor="#d9dfda"
+                  maximumTrackTintColor={colors.surfaceMuted}
                   thumbTintColor={colors.accent}
                 />
                 <View style={styles.sliderLabels}>
@@ -113,11 +114,11 @@ export function ReaderSettingsScreen({ book, onBack, onSaved }: Props) {
                     onPress={() => updatePreferences({ ...preferences, fontFamily: family.id })}
                     style={({ pressed }) => [
                       styles.optionChip,
-                      { backgroundColor: preferences.fontFamily === family.id ? colors.accentMuted : colors.surface },
+                      { backgroundColor: preferences.fontFamily === family.id ? colors.accent : colors.surface },
                       pressed && { backgroundColor: colors.surfaceMuted },
                     ]}
                   >
-                    <Text style={[styles.optionText, { color: colors.text }]}>{family.label}</Text>
+                    <Text style={[styles.optionText, { color: preferences.fontFamily === family.id ? colors.background : colors.text }]}>{family.label}</Text>
                   </Pressable>
                 ))}
               </View>
@@ -162,13 +163,13 @@ export function ReaderSettingsScreen({ book, onBack, onSaved }: Props) {
                     onPress={() => updatePreferences({ ...preferences, theme: theme.id })}
                     style={({ pressed }) => [
                       styles.themeCard,
-                      { backgroundColor: preferences.theme === theme.id ? colors.accentMuted : theme.background },
+                      { backgroundColor: preferences.theme === theme.id ? colors.accent : theme.background },
                       pressed && { backgroundColor: colors.surfaceMuted },
                     ]}
                   >
-                    <Text style={[styles.themeSample, { color: preferences.theme === theme.id ? colors.text : theme.text }]}>Aa</Text>
+                    <Text style={[styles.themeSample, { color: preferences.theme === theme.id ? colors.background : theme.text }]}>Aa</Text>
                     <Text
-                      style={[styles.themeLabel, { color: preferences.theme === theme.id ? colors.text : theme.text }]}
+                      style={[styles.themeLabel, { color: preferences.theme === theme.id ? colors.background : theme.text }]}
                       numberOfLines={1}
                     >
                       {theme.label}
@@ -194,7 +195,7 @@ export function ReaderSettingsScreen({ book, onBack, onSaved }: Props) {
               onValueChange={(brightness) => setPreferences((current) => ({ ...current, brightness }))}
               onSlidingComplete={(brightness) => updatePreferences({ ...preferences, brightness })}
               minimumTrackTintColor={colors.accent}
-              maximumTrackTintColor="#d9dfda"
+              maximumTrackTintColor={colors.surfaceMuted}
               thumbTintColor={colors.accent}
             />
             <View style={styles.sliderLabels}>
@@ -209,24 +210,24 @@ export function ReaderSettingsScreen({ book, onBack, onSaved }: Props) {
 }
 
 const styles = StyleSheet.create({
-  screen: { flex: 1, backgroundColor: '#f7f7f2', paddingHorizontal: 22 },
+  screen: { flex: 1, paddingHorizontal: 22 },
   header: { height: 68, flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 },
-  back: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center', borderRadius: 4 },
-  heading: { color: '#25312c', fontSize: 20, fontWeight: '700' },
+  back: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  heading: { fontFamily: APP_FONT.bold, fontSize: 22 },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   content: { paddingBottom: 28 },
-  section: { color: '#88958e', fontSize: 10, fontWeight: '700', letterSpacing: 1.6, marginBottom: 11, marginLeft: 3, marginTop: 14 },
-  card: { backgroundColor: '#fff', borderRadius: 5, paddingHorizontal: 15, paddingTop: 15, paddingBottom: 9 },
+  section: { fontFamily: APP_FONT.bold, fontSize: 11, letterSpacing: 1.6, marginBottom: 11, marginLeft: 3, marginTop: 14 },
+  card: { paddingTop: 15, paddingBottom: 9 },
   settingHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  label: { color: '#324239', fontSize: 15, fontWeight: '600' },
-  value: { color: '#63816f', fontSize: 13, fontWeight: '600' },
+  label: { fontFamily: APP_FONT.semibold, fontSize: 16 },
+  value: { fontFamily: APP_FONT.semibold, fontSize: 13 },
   sliderLabels: { flexDirection: 'row', justifyContent: 'space-between', marginTop: -5 },
-  hint: { color: '#87928b', fontSize: 11 },
+  hint: { fontFamily: APP_FONT.regular, fontSize: 11 },
   themeCarousel: { gap: 11, paddingVertical: 2, paddingHorizontal: 1 },
-  themeCard: { width: 116, height: 91, borderRadius: 4, padding: 11, justifyContent: 'space-between' },
-  themeSample: { fontSize: 28, fontWeight: '600' },
-  themeLabel: { fontSize: 12, fontWeight: '600' },
+  themeCard: { width: 116, height: 91, padding: 11, justifyContent: 'space-between' },
+  themeSample: { fontFamily: APP_FONT.semibold, fontSize: 28 },
+  themeLabel: { fontFamily: APP_FONT.semibold, fontSize: 12 },
   optionsGrid: { flexDirection: 'row', flexWrap: 'wrap', gap: 9 },
-  optionChip: { borderRadius: 4, paddingVertical: 11, paddingHorizontal: 13 },
-  optionText: { fontSize: 13, fontWeight: '600' },
+  optionChip: { paddingVertical: 11, paddingHorizontal: 13 },
+  optionText: { fontFamily: APP_FONT.semibold, fontSize: 13 },
 });

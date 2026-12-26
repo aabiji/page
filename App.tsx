@@ -1,19 +1,33 @@
-import { MaterialCommunityIcons } from '@expo/vector-icons';
 import * as FileSystem from 'expo-file-system/legacy';
+import { useFonts } from 'expo-font';
 import { StatusBar } from 'expo-status-bar';
+import { ArrowLeft } from 'lucide-react-native';
+import {
+  IBMPlexSans_400Regular,
+  IBMPlexSans_500Medium,
+  IBMPlexSans_600SemiBold,
+  IBMPlexSans_700Bold,
+} from '@expo-google-fonts/ibm-plex-sans';
 import { useEffect, useRef, useState } from 'react';
 import { ActivityIndicator, Alert, Animated, BackHandler, FlatList, Pressable, StyleSheet, Text, View } from 'react-native';
 import { SafeAreaProvider, SafeAreaView } from 'react-native-safe-area-context';
 import { useAppTheme } from './src/appTheme';
+import { APP_FONT } from './src/appTypography';
 import { LibraryScreen } from './src/screens/LibraryScreen';
 import { ReaderScreen } from './src/screens/ReaderScreen';
 import { ReaderSettingsScreen } from './src/screens/ReaderSettingsScreen';
 import { SetupScreen } from './src/screens/SetupScreen';
-import { loadBookLocation, loadBooksFolders, loadProgress, saveBooksFolders } from './src/storage';
+import { loadBookLocation, loadBooksFolders, loadProgress, markBookOpened, saveBooksFolders } from './src/storage';
 import type { Book, Screen } from './src/types';
 
 export default function App() {
   const { colors, isDark } = useAppTheme();
+  const [fontsLoaded] = useFonts({
+    [APP_FONT.regular]: IBMPlexSans_400Regular,
+    [APP_FONT.medium]: IBMPlexSans_500Medium,
+    [APP_FONT.semibold]: IBMPlexSans_600SemiBold,
+    [APP_FONT.bold]: IBMPlexSans_700Bold,
+  });
   const screenOpacity = useRef(new Animated.Value(0)).current;
   const [screen, setScreen] = useState<Screen | null>(null);
   const [folderUris, setFolderUris] = useState<string[]>([]);
@@ -93,7 +107,10 @@ export default function App() {
 
   const openBook = async (book: Book) => {
     try {
-      const [progress, location] = await Promise.all([loadProgress(), loadBookLocation(book.uri)]);
+      const [progress, location] = await Promise.all([loadProgress(book.uri), loadBookLocation(book.uri)]);
+      await markBookOpened(book.uri).catch((error: unknown) => {
+        console.warn('Could not update recent books.', error);
+      });
       setReaderPage(Math.max(1, Math.round(location?.page ?? progress[book.uri] ?? 1)));
       setReaderHref(location?.href);
       setScreen({ name: 'reader', book });
@@ -110,7 +127,7 @@ export default function App() {
         hidden={screen?.name === 'reader' && !readerSystemBarsVisible}
       />
       <Animated.View style={{ flex: 1, opacity: screenOpacity }}>
-      {screen === null ? (
+      {screen === null || !fontsLoaded ? (
         <View style={[styles.loading, { backgroundColor: colors.background }]}><ActivityIndicator size="large" color={colors.accent} /></View>
       ) : screen.name === 'setup' ? (
         <SetupScreen onSelectFolder={() => void chooseFolder()} busy={busy} />
@@ -146,7 +163,7 @@ export default function App() {
                   onPress={() => setScreen({ name: 'reader', book: screen.book })}
                   style={({ pressed }) => [styles.backButton, pressed && { backgroundColor: colors.surfaceMuted }]}
                 >
-                  <MaterialCommunityIcons name="arrow-left" size={23} color={colors.textSecondary} />
+                  <ArrowLeft size={23} color={colors.textSecondary} />
                 </Pressable>
                 <Text style={[styles.outlineTitle, { color: colors.text }]}>Outline</Text>
                 <View style={styles.backButton} />
@@ -222,16 +239,16 @@ const styles = StyleSheet.create({
   readerContainer: { flex: 1 },
   readerOverlay: { ...StyleSheet.absoluteFill },
   outlineHeader: { height: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12 },
-  backButton: { width: 40, height: 40, borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
-  outlineTitle: { fontSize: 18, fontWeight: '600' },
+  backButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  outlineTitle: { fontFamily: APP_FONT.semibold, fontSize: 21 },
   outlineEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 48, paddingBottom: 50 },
-  outlineMessage: { fontSize: 17, fontWeight: '600', marginTop: 15 },
+  outlineMessage: { fontFamily: APP_FONT.semibold, fontSize: 18, marginTop: 15 },
   outlineList: { flex: 1 },
   outlineContent: { paddingHorizontal: 8 },
-  outlineItem: { minHeight: 52, justifyContent: 'center', borderBottomWidth: StyleSheet.hairlineWidth, paddingRight: 16, borderRadius: 4 },
+  outlineItem: { minHeight: 52, justifyContent: 'center', paddingRight: 16 },
   disabledOutlineItem: { opacity: 0.6 },
-  outlineItemText: { fontSize: 15, lineHeight: 21 },
-  missingFolder: { fontSize: 15 },
-  chooseAgainButton: { borderRadius: 4, paddingHorizontal: 12, paddingVertical: 8, marginTop: 8 },
-  chooseAgain: { fontSize: 15, fontWeight: '600' },
+  outlineItemText: { fontFamily: APP_FONT.regular, fontSize: 16, lineHeight: 22 },
+  missingFolder: { fontFamily: APP_FONT.regular, fontSize: 16 },
+  chooseAgainButton: { paddingHorizontal: 12, paddingVertical: 8, marginTop: 8 },
+  chooseAgain: { fontFamily: APP_FONT.semibold, fontSize: 16 },
 });

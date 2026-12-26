@@ -3,6 +3,7 @@ export type Book = {
   title: string;
   format: 'epub' | 'mobi' | 'pdf';
   cover?: string;
+  lastOpened?: number;
 };
 
 export type Screen =

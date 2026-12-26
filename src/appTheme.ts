@@ -1,5 +1,3 @@
-import { useColorScheme } from 'react-native';
-
 export type AppColors = {
   background: string;
   surface: string;
@@ -13,33 +11,19 @@ export type AppColors = {
   danger: string;
 };
 
-const LIGHT_COLORS: AppColors = {
-  background: '#f7f7f2',
-  surface: '#ffffff',
-  surfaceMuted: '#e9eee9',
-  text: '#25312c',
-  textSecondary: '#506057',
-  subtle: '#87928b',
-  border: '#ebece6',
-  accent: '#3f6555',
-  accentMuted: '#e8eee8',
-  danger: '#a74f43',
-};
-
-const DARK_COLORS: AppColors = {
-  background: '#121614',
-  surface: '#1b221e',
-  surfaceMuted: '#28332d',
-  text: '#eff4f0',
-  textSecondary: '#c0cbc3',
-  subtle: '#94a198',
-  border: '#35423a',
-  accent: '#91b69e',
-  accentMuted: '#29372e',
-  danger: '#d17a6c',
+const COLORS: AppColors = {
+  background: '#2b184d',
+  surface: '#2b184d',
+  surfaceMuted: '#39265c',
+  text: '#f4effa',
+  textSecondary: '#d2c7e0',
+  subtle: '#a99ab9',
+  border: '#2b184d',
+  accent: '#edce05',
+  accentMuted: '#55471a',
+  danger: '#df7777',
 };
 
 export function useAppTheme(): { colors: AppColors; isDark: boolean } {
-  const isDark = useColorScheme() === 'dark';
-  return { colors: isDark ? DARK_COLORS : LIGHT_COLORS, isDark };
+  return { colors: COLORS, isDark: true };
 }

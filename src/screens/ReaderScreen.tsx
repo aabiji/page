@@ -1,8 +1,8 @@
-import { MaterialCommunityIcons } from '@expo/vector-icons';
 import Slider from '@react-native-community/slider';
 import { useKeepAwake } from 'expo-keep-awake';
 import { NavigationBar } from 'expo-navigation-bar';
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { ArrowLeft, List, Settings } from 'lucide-react-native';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Animated,
   ActivityIndicator,
@@ -15,15 +15,25 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
+import Pdf, { type TableContent } from 'react-native-pdf';
 import { WebView } from 'react-native-webview';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../appTheme';
+import { APP_FONT } from '../appTypography';
 import {
   ensureTextChapter,
   readTextBook,
   type BookChapter,
 } from '../bookContent';
-import { copyBookToCache, saveBookLocation, saveBookProgress } from '../storage';
+import {
+  copyBookToCache,
+  loadChapterPageCounts,
+  loadPdfPageCount,
+  saveBookLocation,
+  saveChapterPageCount,
+  savePdfPageCount,
+  saveBookProgress,
+} from '../storage';
 import {
   DEFAULT_READER_PREFERENCES,
   READER_FONT_FAMILIES,
@@ -32,7 +42,6 @@ import {
   type ReaderPreferences,
 } from '../readerPreferences';
 import type { Book, OutlineItem } from '../types';
-import type { PdfOutlineItem } from '@kishannareshpal/expo-pdf';
 
 function settingsScript(settings: {
   fontSize: number | null;
@@ -65,11 +74,11 @@ function bookPageNumber(counts: number[], index: number, localPage: number): num
   return counts.slice(0, index).reduce((total, count) => total + Math.max(count, 1), 0) + localPage;
 }
 
-function flattenPdfOutline(items: PdfOutlineItem[], level = 0): OutlineItem[] {
+function flattenPdfOutline(items: TableContent[], level = 0): OutlineItem[] {
   return items.flatMap((item) => [
     {
       title: item.title,
-      page: item.pageIndex < 0 ? 0 : item.pageIndex + 1,
+      page: item.pageIdx < 0 ? 0 : item.pageIdx + 1,
       level,
     },
     ...flattenPdfOutline(item.children, level + 1),
@@ -102,34 +111,35 @@ export function ReaderScreen({
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const webViewRef = useRef<WebView>(null);
+  const pdfRef = useRef<Pdf>(null);
+  const openingPage = useRef(initialPage).current;
+  const chapterNeedsReveal = useRef(true);
+  const pageOpacity = useRef(new Animated.Value(0)).current;
   // Refs keep bridge events synchronous without waiting for React state to commit.
   const chapterPages = useRef<number[]>([]);
   const progressSave = useRef<Promise<void>>(Promise.resolve());
+  const pdfLoadedRef = useRef(false);
+  const pdfPageCountRef = useRef(1);
   const chapterIndexRef = useRef(0);
-  const nextUnprocessedChapterRef = useRef(0);
-  // Keep EPUB extraction serialized; doing several chapters concurrently stalls the JS thread.
-  const chapterPreparationQueue = useRef<Promise<void>>(Promise.resolve());
   const transitionRef = useRef(false);
   const pendingPage = useRef<number | null>(null);
   const pendingHref = useRef<string | null>(null);
+  const locationHref = useRef(initialHref ?? '');
   const previousNavigationRequest = useRef(navigationRequest);
-  const pageRef = useRef(initialPage);
-  const chapterNeedsReveal = useRef(true);
-  const pageOpacity = useRef(new Animated.Value(0)).current;
-  const [chapterPositioning, setChapterPositioning] = useState(true);
-  const [page, setPage] = useState(initialPage);
+  const pageRef = useRef(openingPage);
+  const [page, setPage] = useState(openingPage);
   const [pageCount, setPageCount] = useState(1);
   const [cachedBookPath, setCachedBookPath] = useState<string | null>(null);
   const [chapterIndex, setChapterIndex] = useState(0);
   const [chapters, setChapters] = useState<BookChapter[]>([]);
   const [readyChapterHrefs, setReadyChapterHrefs] = useState<Set<string>>(new Set());
+  const [chapterPageCountsRevision, setChapterPageCountsRevision] = useState(0);
   const [chapterError, setChapterError] = useState<string | null>(null);
+  const [chapterPositioning, setChapterPositioning] = useState(true);
   const [outline, setOutline] = useState<OutlineItem[]>([]);
   const [controlsVisible, setControlsVisible] = useState(true);
-  const [pdfViewer, setPdfViewer] = useState<typeof import('@kishannareshpal/expo-pdf').PdfView | null>(null);
   const [pdfError, setPdfError] = useState<string | null>(null);
   const [pdfPageCount, setPdfPageCount] = useState(1);
-  const [pdfRequestedPage, setPdfRequestedPage] = useState(initialPage);
   const [progressSliderValue, setProgressSliderValue] = useState<number | null>(null);
   const readerTouchStart = useRef<{ x: number; y: number; time: number } | null>(null);
   const [loading, setLoading] = useState(true);
@@ -151,9 +161,11 @@ export function ReaderScreen({
     readerSettings.fontFamilyId,
     readerSettings.lineSpacing,
     windowWidth,
+    windowHeight,
   ]);
   const previousPageLayoutKey = useRef(pageLayoutKey);
   const initialSettingsScript = settingsScript(readerSettings);
+  const pdfSource = useMemo(() => ({ uri: cachedBookPath ?? '' }), [cachedBookPath]);
 
   const onReaderTouchStart = useCallback((event: NativeSyntheticEvent<NativeTouchEvent>) => {
     const { pageX, pageY, touches } = event.nativeEvent;
@@ -187,8 +199,15 @@ export function ReaderScreen({
     if (chapters.length) {
       chapterPages.current = Array(chapters.length).fill(0);
       setPageCount(1);
+      void loadChapterPageCounts(book.uri, pageLayoutKey, chapters.length).then((counts) => {
+        if (previousPageLayoutKey.current !== pageLayoutKey) return;
+        chapterPages.current = counts;
+        setChapterPageCountsRevision((revision) => revision + 1);
+      }).catch((error: unknown) => {
+        console.warn('Could not load chapter page counts.', error);
+      });
     }
-  }, [chapters.length, pageLayoutKey]);
+  }, [book.uri, chapters.length, pageLayoutKey]);
 
   useEffect(() => {
     onSystemBarsVisibilityChange(active ? controlsVisible : true);
@@ -199,7 +218,11 @@ export function ReaderScreen({
   const recordChapterPages = useCallback((index: number, count: number) => {
     if (!Number.isInteger(count) || count < 1 || chapterPages.current[index] === count) return;
     chapterPages.current[index] = count;
-  }, []);
+    setChapterPageCountsRevision((revision) => revision + 1);
+    void saveChapterPageCount(book.uri, pageLayoutKey, index, count).catch((error: unknown) => {
+      console.warn('Could not save chapter page count.', error);
+    });
+  }, [book.uri, pageLayoutKey]);
 
   const persistPage = useCallback(async (value: number, href?: string, index = chapterIndexRef.current) => {
     const save = progressSave.current
@@ -223,6 +246,39 @@ export function ReaderScreen({
     }
   }, [book.uri]);
 
+  const persistPdfPosition = useCallback((value: number) => {
+    const pageNumber = Math.max(1, Math.round(value));
+    void Promise.all([
+      saveBookProgress(book.uri, pageNumber),
+      saveBookLocation(book.uri, '', pageNumber),
+    ]).catch((error: unknown) => {
+      console.warn('Could not save PDF reading position.', error);
+      Alert.alert('Progress not saved', 'Page could not save your latest reading position.');
+    });
+  }, [book.uri]);
+
+  const updatePdfPageCount = useCallback((value: number) => {
+    const count = Math.round(value);
+    if (!Number.isFinite(count) || count < 1) {
+      console.warn('PDF viewer reported an invalid page count.', value);
+      return;
+    }
+    if (pdfPageCountRef.current === count) return;
+    pdfPageCountRef.current = count;
+    setPdfPageCount(count);
+    void savePdfPageCount(book.uri, count).catch((error: unknown) => {
+      console.warn('Could not save PDF page count.', error);
+    });
+  }, [book.uri]);
+
+  useEffect(() => () => {
+    if (book.format === 'pdf' && pdfLoadedRef.current) {
+      persistPdfPosition(pageRef.current);
+    } else if (book.format !== 'pdf' && locationHref.current) {
+      void persistPage(pageRef.current, locationHref.current, chapterIndexRef.current);
+    }
+  }, [book.format, persistPage, persistPdfPosition]);
+
   const updatePage = useCallback((value: number, max = pageCount) => {
     const next = Math.max(1, Math.min(Math.round(value), max));
     pageRef.current = next;
@@ -231,14 +287,18 @@ export function ReaderScreen({
   }, [onPageChange, pageCount]);
 
   const revealPositionedChapter = useCallback(() => {
-    if (!chapterNeedsReveal.current) return;
-    chapterNeedsReveal.current = false;
-    setChapterPositioning(false);
-    Animated.timing(pageOpacity, {
-      toValue: 1,
-      duration: 100,
-      useNativeDriver: true,
-    }).start();
+    if (chapterNeedsReveal.current) {
+      chapterNeedsReveal.current = false;
+      Animated.timing(pageOpacity, {
+        toValue: 1,
+        duration: 140,
+        useNativeDriver: true,
+      }).start(({ finished }) => {
+        if (finished) setChapterPositioning(false);
+      });
+    } else {
+      setChapterPositioning(false);
+    }
   }, [pageOpacity]);
 
   const showPage = useCallback((value: number, max = pageCount, save = false) => {
@@ -274,65 +334,72 @@ export function ReaderScreen({
     setChapterError(null);
     setOutline([]);
     setPageCount(1);
+    chapterNeedsReveal.current = true;
+    setChapterPositioning(true);
+    pageOpacity.setValue(0);
+    chapterPages.current = [];
     setChapterIndex(0);
     chapterIndexRef.current = 0;
     transitionRef.current = false;
     setCachedBookPath(null);
     chapterPages.current = [];
     if (format === 'pdf') {
-      setPage(initialPage);
-      pageRef.current = initialPage;
-      setPdfRequestedPage(initialPage);
-      setPdfViewer(null);
+      setPage(openingPage);
+      pageRef.current = openingPage;
+      pdfLoadedRef.current = false;
+      pdfPageCountRef.current = 1;
+      setPdfPageCount(1);
       setPdfError(null);
       setCachedBookPath(null);
-      Promise.all([
-        copyBookToCache(book, true),
-        import('@kishannareshpal/expo-pdf').then((module) => module.PdfView),
-      ]).then(([path, PdfView]) => {
+      loadPdfPageCount(book.uri).then((count) => {
+        if (!active || pdfLoadedRef.current || count === null) return;
+        pdfPageCountRef.current = count;
+        setPdfPageCount(count);
+      }).catch((error: unknown) => {
+        console.warn('Could not load saved PDF page count.', error);
+      });
+      copyBookToCache(book).then((path) => {
         if (!active) return;
         setCachedBookPath(path);
-        setPdfViewer(() => PdfView);
       }).catch((error: unknown) => {
-        console.warn('Could not load the native PDF viewer.', error);
+        console.warn('Could not prepare the PDF.', error);
         if (active) {
           const message = error instanceof Error ? error.message : 'The PDF could not be prepared.';
-          setPdfError(message.includes('KJExpoPdf')
-            ? 'Expo Go does not include the KJExpoPdf native module. Install an Android development APK to read PDFs.'
-            : `Could not prepare this PDF: ${message}`);
+          setPdfError(`Could not prepare this PDF: ${message}`);
         }
       }).finally(() => {
         if (active) setLoading(false);
       });
       return () => { active = false; };
     }
-    copyBookToCache(book, true).then(async (path) => {
+    copyBookToCache(book).then(async (path) => {
       if (!active) return;
       const content = await readTextBook(path, format);
       if (!active) return;
+      let savedChapterPageCounts = Array(content.chapters.length).fill(0) as number[];
+      try {
+        savedChapterPageCounts = await loadChapterPageCounts(book.uri, pageLayoutKey, content.chapters.length);
+      } catch (error) {
+        console.warn('Could not load chapter page counts.', error);
+      }
+      if (!active) return;
+      chapterPages.current = savedChapterPageCounts;
+      setChapterPageCountsRevision((revision) => revision + 1);
       const index = initialHref
         ? Math.max(0, content.chapters.findIndex((chapter) => initialHref.split('#')[0] === chapter.href))
         : 0;
       const prepared = new Set<string>();
-      for (const chapter of content.chapters.slice(0, 5)) {
-        await ensureTextChapter(path, format, chapter);
-        if (!active) return;
-        prepared.add(chapter.href);
-      }
       const initialChapter = content.chapters[index];
-      if (initialChapter && !prepared.has(initialChapter.href)) {
+      locationHref.current = initialChapter?.href ?? '';
+      if (format === 'mobi') {
+        content.chapters.forEach((chapter) => prepared.add(chapter.href));
+      } else if (initialChapter) {
         await ensureTextChapter(path, format, initialChapter);
         if (!active) return;
         prepared.add(initialChapter.href);
       }
-      chapterPages.current = Array(content.chapters.length).fill(0);
-      nextUnprocessedChapterRef.current = content.chapters.findIndex((chapter) => !prepared.has(chapter.href));
-      if (nextUnprocessedChapterRef.current < 0) {
-        nextUnprocessedChapterRef.current = content.chapters.length;
-      }
-      chapterPreparationQueue.current = Promise.resolve();
       setCachedBookPath(path);
-      const startPage = initialPage;
+      const startPage = openingPage;
       setChapters(content.chapters);
       setReadyChapterHrefs(prepared);
       setOutline(content.outline);
@@ -342,7 +409,7 @@ export function ReaderScreen({
       setPage(startPage);
       pageRef.current = startPage;
       pendingHref.current = initialHref ?? null;
-      pendingPage.current = initialPage;
+      pendingPage.current = openingPage;
     }).catch((error: unknown) => {
       console.warn('Could not open book file.', error);
       Alert.alert('Could not open book', error instanceof Error ? error.message : 'The file may have moved or is not readable.');
@@ -350,56 +417,51 @@ export function ReaderScreen({
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [book, preferences !== null]);
+  }, [book, openingPage, pageOpacity, preferences !== null]);
 
   useEffect(() => {
     webViewRef.current?.injectJavaScript(initialSettingsScript);
   }, [initialSettingsScript]);
 
-  const processNextUnprocessedChapter = useCallback(() => {
-    const format = book.format === 'pdf' ? null : book.format;
-    if (!cachedBookPath || !format) return;
-
-    let index = nextUnprocessedChapterRef.current;
-    while (index < chapters.length && readyChapterHrefs.has(chapters[index].href)) index += 1;
-    if (index >= chapters.length) {
-      nextUnprocessedChapterRef.current = chapters.length;
-      return;
-    }
-    nextUnprocessedChapterRef.current = index + 1;
-    const chapter = chapters[index];
-    chapterPreparationQueue.current = chapterPreparationQueue.current
-      .catch(() => undefined)
-      .then(() => ensureTextChapter(cachedBookPath, format, chapter))
-      .then(() => {
-        setReadyChapterHrefs((ready) => new Set([...ready, chapter.href]));
-      })
-      .catch((error: unknown) => {
-        console.warn('Could not prepare the next book chapter.', error);
-      });
-  }, [book.format, cachedBookPath, chapters, readyChapterHrefs]);
-
   const openChapter = useCallback((index: number, targetPage: number, href?: string) => {
     if (transitionRef.current || index < 0 || index >= chapters.length) return;
-    processNextUnprocessedChapter();
-    transitionRef.current = true;
-    chapterNeedsReveal.current = true;
-    setChapterPositioning(true);
-    pageOpacity.setValue(0);
-    const nextPage = targetPage < 1 ? 1 : targetPage;
-    setChapterIndex(index);
-    chapterIndexRef.current = index;
-    const count = chapterPages.current[index] ?? 0;
-    setPageCount(count || 1);
-    pageRef.current = nextPage;
-    setPage(nextPage);
-    pendingPage.current = targetPage;
-    pendingHref.current = href ?? null;
-    onLocationChange(chapters[index].href);
-    if (count === 0 ? targetPage === 1 : nextPage <= count) {
-      void persistPage(nextPage, chapters[index].href);
+    const activateChapter = () => {
+      transitionRef.current = true;
+      setChapterError(null);
+      setChapterPositioning(true);
+      const nextPage = targetPage < 1 ? 1 : targetPage;
+      setChapterIndex(index);
+      chapterIndexRef.current = index;
+      locationHref.current = chapters[index].href;
+      const count = chapterPages.current[index] ?? 0;
+      setPageCount(count || 1);
+      pageRef.current = nextPage;
+      setPage(nextPage);
+      pendingPage.current = targetPage;
+      pendingHref.current = href ?? null;
+      onLocationChange(chapters[index].href);
+      if (count === 0 ? targetPage === 1 : nextPage <= count) {
+        void persistPage(nextPage, chapters[index].href);
+      }
+    };
+
+    if (readyChapterHrefs.has(chapters[index].href)) {
+      activateChapter();
+      return;
     }
-  }, [chapters, onLocationChange, pageOpacity, persistPage, processNextUnprocessedChapter]);
+
+    if (!cachedBookPath || book.format !== 'epub') return;
+    transitionRef.current = true;
+    void ensureTextChapter(cachedBookPath, 'epub', chapters[index]).then(() => {
+      setReadyChapterHrefs((ready) => new Set([...ready, chapters[index].href]));
+      transitionRef.current = false;
+      activateChapter();
+    }).catch((error: unknown) => {
+      transitionRef.current = false;
+      console.warn('Could not prepare a book chapter.', error);
+      Alert.alert('Could not open chapter', 'Please try opening this chapter again.');
+    });
+  }, [book.format, cachedBookPath, chapters, onLocationChange, pageOpacity, persistPage, readyChapterHrefs]);
 
   useEffect(() => {
     if (previousNavigationRequest.current === navigationRequest) return;
@@ -409,7 +471,7 @@ export function ReaderScreen({
       const targetPage = Math.max(1, Math.min(initialPage, pdfPageCount));
       pageRef.current = targetPage;
       setPage(targetPage);
-      setPdfRequestedPage(targetPage);
+      pdfRef.current?.setPage(targetPage);
       return;
     }
 
@@ -492,11 +554,11 @@ export function ReaderScreen({
         const targetPage = pendingPage.current;
         pendingHref.current = null;
         pendingPage.current = null;
-        const command = href
+        const command = href?.includes('#')
           ? `window.PageReader.goHref(${JSON.stringify(href)})`
           : `window.PageReader.go(${targetPage === -1 ? message.pages : targetPage ?? pageRef.current},true)`;
         webViewRef.current?.injectJavaScript(
-          `if(window.PageReader){window.PageReader.setSettings(${JSON.stringify(readerSettings)});${command}}true;`,
+          `if(window.PageReader){${command}}true;`,
         );
         transitionRef.current = false;
         return;
@@ -520,13 +582,16 @@ export function ReaderScreen({
         setPageCount(message.pages);
         updatePage(message.page, message.pages);
         const href = chapters[index]?.href;
-        if (href) onLocationChange(href);
+        if (href) {
+          locationHref.current = href;
+          onLocationChange(href);
+        }
         void persistPage(message.page, href, index);
       }
     } catch (error) {
       console.warn('Could not read reader page update.', error);
     }
-  }, [chapters, onLocationChange, openChapter, persistPage, readerSettings, recordChapterPages, revealPositionedChapter, turnPage, updatePage]);
+  }, [chapters, onLocationChange, openChapter, persistPage, recordChapterPages, revealPositionedChapter, turnPage, updatePage]);
 
   const currentChapter = chapters[chapterIndex];
   useEffect(() => {
@@ -554,69 +619,69 @@ export function ReaderScreen({
   }, [book.format, cachedBookPath, currentChapter, preferences, readyChapterHrefs, revealPositionedChapter]);
 
   const readerAvailable = book.format === 'pdf'
-    ? !!cachedBookPath && !!pdfViewer
+    ? !!cachedBookPath && !pdfError
     : !!currentChapter;
   const progressPercent = Math.round(bookProgress * 100);
-  const estimatedChapterPages = chapters.map((chapter, index) =>
-    chapterPages.current[index] || Math.max(1, Math.ceil(chapter.weight / 1800)));
-  const currentBookPage = chapters.length
-    ? bookPageNumber(estimatedChapterPages, chapterIndex, page)
+  const previousChapterCountsKnown = chapterPages.current
+    .slice(0, chapterIndex)
+    .every((count) => count > 0);
+  const currentBookPage = chapters.length && previousChapterCountsKnown
+    ? bookPageNumber(chapterPages.current, chapterIndex, page)
     : page;
-  const totalBookPages = Math.max(
-    currentBookPage,
-    estimatedChapterPages.reduce((total, count) => total + count, 0),
-  );
-  const hasEstimatedBookPageCount = chapterPages.current.some((count) => count === 0);
+  const totalBookPages = chapters.length && chapterPages.current.every((count) => count > 0)
+    ? chapterPages.current.reduce((total, count) => total + count, 0)
+    : null;
   return (
     <View
       pointerEvents={active ? 'auto' : 'none'}
       onTouchStartCapture={onReaderTouchStart}
       onTouchEndCapture={onReaderTouchEnd}
       onTouchCancelCapture={() => { readerTouchStart.current = null; }}
-      style={[styles.screen, { backgroundColor: colors.background, opacity: active ? 1 : 0 }]}
+      style={[styles.screen, { backgroundColor: book.format === 'pdf' ? readerTheme.background : colors.background, opacity: active ? 1 : 0 }]}
     >
       <NavigationBar hidden={!active || !controlsVisible} />
       {loading ? (
         <View style={styles.loading}><ActivityIndicator size="large" color={colors.accent} /></View>
       ) : book.format === 'pdf' ? (
         <View style={[styles.pdfArea, { top: 0, bottom: 0, backgroundColor: readerTheme.background }]}>
-          {pdfViewer && cachedBookPath ? (
-            (() => {
-              const PdfView = pdfViewer;
-              return (
-                <PdfView
-                  style={styles.pdfViewer}
-                  uri={cachedBookPath}
-                  pageIndex={pdfRequestedPage - 1}
-                  pageColorInverted={readerTheme.id === 'white-on-black'}
-                  onLoadComplete={({ pageCount: count, outline: pdfOutline }) => {
-                    setPdfPageCount(count);
-                    setOutline(flattenPdfOutline(pdfOutline ?? []));
-                    const startPage = Math.max(1, Math.min(initialPage, count));
-                    setPage(startPage);
-                    pageRef.current = startPage;
-                    setPdfRequestedPage(startPage);
-                    onPageChange(startPage);
-                  }}
-                  onPageChanged={({ pageIndex, pageCount: count }) => {
-                    const nextPage = Math.max(1, Math.min(pageIndex + 1, count));
-                    setPdfPageCount(count);
-                    setPage(nextPage);
-                    pageRef.current = nextPage;
-                    setPdfRequestedPage(nextPage);
-                    onPageChange(nextPage);
-                    void saveBookProgress(book.uri, nextPage).catch((error: unknown) => {
-                      console.warn('Could not save PDF reading progress.', error);
-                      Alert.alert('Progress not saved', 'Page could not save your latest reading position.');
-                    });
-                  }}
-                  onError={(error) => {
-                    console.warn('Could not display this PDF.', error);
-                    setPdfError(error.message || 'This PDF could not be displayed.');
-                  }}
-                />
-              );
-            })()
+          {cachedBookPath && !pdfError ? (
+            <Pdf
+              ref={pdfRef}
+              style={[styles.pdfViewer, { backgroundColor: readerTheme.background }]}
+              progressContainerStyle={{ backgroundColor: readerTheme.background }}
+              source={pdfSource}
+              page={Math.max(1, openingPage)}
+              horizontal={false}
+              enablePaging={false}
+              enableAntialiasing
+              fitPolicy={0}
+              spacing={0}
+              onLoadComplete={(count, _path, _size, contents) => {
+                pdfLoadedRef.current = true;
+                updatePdfPageCount(count);
+                setOutline(flattenPdfOutline(contents ?? []));
+                const startPage = Math.max(1, Math.min(openingPage, count));
+                setPage(startPage);
+                pageRef.current = startPage;
+                if (startPage !== openingPage) pdfRef.current?.setPage(startPage);
+                onPageChange(startPage);
+                persistPdfPosition(startPage);
+              }}
+              onPageChanged={(nextPage, count) => {
+                if (!pdfLoadedRef.current) return;
+                const boundedPage = Math.max(1, Math.min(nextPage, count));
+                updatePdfPageCount(count);
+                setPage(boundedPage);
+                pageRef.current = boundedPage;
+                onPageChange(boundedPage);
+                persistPdfPosition(boundedPage);
+              }}
+              onError={(error) => {
+                console.warn('Could not display this PDF.', error);
+                setPdfError(error instanceof Error ? error.message : 'This PDF could not be displayed.');
+              }}
+              renderActivityIndicator={() => <ActivityIndicator size="large" color={colors.accent} />}
+            />
           ) : (
             <View style={styles.pdfUnavailable}>
               <Text style={[styles.pdfUnavailableTitle, { color: colors.textSecondary }]}>
@@ -627,7 +692,7 @@ export function ReaderScreen({
               </Text>
             </View>
           )}
-          {pdfViewer && (
+          {cachedBookPath && !pdfError && (
             <View
               pointerEvents="none"
               style={[
@@ -638,49 +703,52 @@ export function ReaderScreen({
           )}
         </View>
       ) : currentChapter ? (
-        <Animated.View style={[styles.readerArea, {
+        <View style={[styles.readerArea, {
           top: 0,
           bottom: 0,
-          opacity: pageOpacity,
+          backgroundColor: readerTheme.background,
         }]}>
-          {readyChapterHrefs.has(currentChapter.href) ? (
-            <WebView<object>
-              key={currentChapter.uri}
-              ref={webViewRef}
-              source={{ uri: currentChapter.uri }}
-              style={[styles.webView, { backgroundColor: readerTheme.background }]}
-              injectedJavaScriptBeforeContentLoaded={initialSettingsScript}
-              originWhitelist={['*']}
-              allowFileAccess
-              allowFileAccessFromFileURLs
-              scrollEnabled={false}
-              onMessage={onTextMessage}
-              onError={({ nativeEvent }) => {
-                console.warn('Could not load book chapter in the reader.', nativeEvent.description);
-                setChapterError('This chapter could not be displayed.');
-                transitionRef.current = false;
-                revealPositionedChapter();
-                Alert.alert('Could not open chapter', 'Please try opening this chapter again.');
-              }}
-              onLoadStart={() => {
-                chapterNeedsReveal.current = true;
-                setChapterPositioning(true);
-                pageOpacity.setValue(0);
-              }}
-            />
-          ) : chapterError ? (
-            <View style={styles.loading}><Text style={{ color: colors.textSecondary }}>{chapterError}</Text></View>
-          ) : (
-            <View style={styles.loading}><ActivityIndicator size="large" color={colors.accent} /></View>
-          )}
+          <Animated.View style={{ flex: 1, opacity: pageOpacity }}>
+            {chapterError ? (
+              <View style={styles.loading}><Text style={{ color: colors.textSecondary, fontFamily: APP_FONT.regular }}>{chapterError}</Text></View>
+            ) : readyChapterHrefs.has(currentChapter.href) ? (
+              <WebView<object>
+                key={currentChapter.uri}
+                ref={webViewRef}
+                source={{ uri: currentChapter.uri }}
+                style={[styles.webView, { backgroundColor: readerTheme.background }]}
+                injectedJavaScriptBeforeContentLoaded={initialSettingsScript}
+                originWhitelist={['*']}
+                allowFileAccess
+                allowFileAccessFromFileURLs
+                scrollEnabled={false}
+                onMessage={onTextMessage}
+                onError={({ nativeEvent }) => {
+                  console.warn('Could not load book chapter in the reader.', nativeEvent.description);
+                  setChapterError('This chapter could not be displayed.');
+                  transitionRef.current = false;
+                  revealPositionedChapter();
+                  Alert.alert('Could not open chapter', 'Please try opening this chapter again.');
+                }}
+                onLoadStart={() => {
+                  setChapterPositioning(true);
+                }}
+              />
+            ) : (
+              <View style={styles.loading}><ActivityIndicator size="large" color={colors.accent} /></View>
+            )}
+          </Animated.View>
           {chapterPositioning && (
-            <View pointerEvents="none" style={[styles.chapterPositioning, { backgroundColor: readerTheme.background }]}>
+            <View
+              pointerEvents="none"
+              style={[styles.chapterPositioning, { backgroundColor: readerTheme.background }]}
+            >
               <ActivityIndicator size="large" color={colors.accent} />
             </View>
           )}
-        </Animated.View>
+        </View>
       ) : (
-        <View style={styles.loading}><Text style={{ color: colors.textSecondary }}>This book could not be rendered.</Text></View>
+        <View style={styles.loading}><Text style={{ color: colors.textSecondary, fontFamily: APP_FONT.regular }}>This book could not be rendered.</Text></View>
       )}
 
       {controlsVisible && (
@@ -691,7 +759,7 @@ export function ReaderScreen({
               onPress={onBack}
               style={({ pressed }) => [styles.topButton, pressed && { backgroundColor: colors.surfaceMuted }]}
             >
-              <MaterialCommunityIcons name="arrow-left" size={23} color={colors.textSecondary} />
+              <ArrowLeft size={23} color={colors.textSecondary} />
             </Pressable>
             <Text style={[styles.bookTitle, { color: colors.text }]} numberOfLines={1}>{book.title}</Text>
           </View>
@@ -707,34 +775,35 @@ export function ReaderScreen({
                 accessibilityLabel={book.format === 'pdf' ? 'PDF progress' : 'Book progress'}
                 style={styles.progressSlider}
                 minimumValue={0}
-                maximumValue={1000}
+                maximumValue={book.format === 'pdf' ? Math.max(1, pdfPageCount - 1) : 1000}
                 step={1}
                 value={progressSliderValue ?? (book.format === 'pdf'
-                  ? Math.round(((page - 1) / Math.max(1, pdfPageCount - 1)) * 1000)
+                  ? page - 1
                   : progressPercent * 10)}
                 onValueChange={setProgressSliderValue}
                 onSlidingComplete={(value) => {
                   setProgressSliderValue(null);
                   if (book.format === 'pdf') {
-                    const targetPage = 1 + Math.round((value / 1000) * Math.max(0, pdfPageCount - 1));
+                    const targetPage = 1 + Math.round(value);
                     setPage(targetPage);
                     pageRef.current = targetPage;
-                    setPdfRequestedPage(targetPage);
+                    pdfRef.current?.setPage(targetPage);
                   } else {
                     seekBookProgress(value / 1000);
                   }
                 }}
+                disabled={book.format === 'pdf' && pdfPageCount <= 1}
                 minimumTrackTintColor={colors.accent}
-                maximumTrackTintColor={colors.border}
+                maximumTrackTintColor={colors.surfaceMuted}
                 thumbTintColor={colors.accent}
               />
               <Text
-                accessibilityLabel={`Total pages ${book.format === 'pdf' ? pdfPageCount : hasEstimatedBookPageCount ? `approximately ${totalBookPages}` : totalBookPages}`}
+                accessibilityLabel={`Total pages ${book.format === 'pdf' ? pdfPageCount : totalBookPages ?? 'still counting'}`}
                 style={[styles.totalPageCount, { color: colors.textSecondary }]}
               >
                 {book.format === 'pdf'
                   ? pdfPageCount
-                  : `${hasEstimatedBookPageCount ? '~' : ''}${totalBookPages}`}
+                  : totalBookPages ?? '…'}
               </Text>
               <View style={styles.bottomActions}>
                 <Pressable
@@ -742,14 +811,14 @@ export function ReaderScreen({
                   onPress={() => onOutline(outline)}
                   style={({ pressed }) => [styles.actionButton, pressed && { backgroundColor: colors.surfaceMuted }]}
                 >
-                  <MaterialCommunityIcons name="format-list-bulleted" size={20} color={colors.textSecondary} />
+                  <List size={20} color={colors.textSecondary} />
                 </Pressable>
                 <Pressable
                   accessibilityLabel="Reader settings"
                   onPress={onSettings}
                   style={({ pressed }) => [styles.actionButton, pressed && { backgroundColor: colors.surfaceMuted }]}
                 >
-                  <MaterialCommunityIcons name="cog-outline" size={20} color={colors.textSecondary} />
+                  <Settings size={20} color={colors.textSecondary} />
                 </Pressable>
               </View>
             </View>
@@ -762,22 +831,22 @@ export function ReaderScreen({
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  readerArea: { position: 'absolute', left: 0, right: 0 },
-  chapterPositioning: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center' },
+  readerArea: { position: 'absolute', left: 0, right: 0, backgroundColor: '#fffefa' },
   webView: { flex: 1, backgroundColor: '#fffefa' },
+  chapterPositioning: { ...StyleSheet.absoluteFill, alignItems: 'center', justifyContent: 'center', zIndex: 1 },
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   pdfArea: { position: 'absolute', left: 0, right: 0 },
   pdfViewer: { flex: 1 },
   pdfUnavailable: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 36 },
-  pdfUnavailableTitle: { fontSize: 18, fontWeight: '600', textAlign: 'center' },
-  pdfUnavailableText: { fontSize: 14, lineHeight: 21, textAlign: 'center', marginTop: 10 },
+  pdfUnavailableTitle: { fontFamily: APP_FONT.semibold, fontSize: 18, textAlign: 'center' },
+  pdfUnavailableText: { fontFamily: APP_FONT.regular, fontSize: 14, lineHeight: 21, textAlign: 'center', marginTop: 10 },
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center' },
-  topButton: { width: 40, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 4 },
-  bookTitle: { flex: 1, fontSize: 14, fontWeight: '600', textAlign: 'center', marginHorizontal: 8 },
-  actionButton: { width: 37, height: 40, justifyContent: 'center', alignItems: 'center', borderRadius: 4 },
+  topButton: { width: 40, height: 40, justifyContent: 'center', alignItems: 'center' },
+  bookTitle: { flex: 1, fontFamily: APP_FONT.semibold, fontSize: 16, textAlign: 'center', marginHorizontal: 8 },
+  actionButton: { width: 37, height: 40, justifyContent: 'center', alignItems: 'center' },
   bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 2, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 },
   bottomActions: { flexDirection: 'row', alignItems: 'center' },
-  progressSlider: { flex: 1, height: 40, marginHorizontal: 5 },
-  currentPage: { width: 34, textAlign: 'left', fontSize: 11, fontVariant: ['tabular-nums'] },
-  totalPageCount: { width: 36, textAlign: 'right', fontSize: 11, fontVariant: ['tabular-nums'] },
+  progressSlider: { flex: 1, height: 40, marginHorizontal: 3 },
+  currentPage: { width: 26, textAlign: 'left', fontFamily: APP_FONT.regular, fontSize: 12, fontVariant: ['tabular-nums'] },
+  totalPageCount: { width: 36, textAlign: 'right', fontFamily: APP_FONT.regular, fontSize: 12, fontVariant: ['tabular-nums'] },
 });

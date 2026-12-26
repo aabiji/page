@@ -210,7 +210,7 @@ function htmlPage(
       transform: translate3d(0, 0, 0);
       will-change: transform;
       backface-visibility: hidden;
-      transition: opacity 140ms ease-out;
+      transition: none;
       -webkit-user-select: text;
       user-select: text;
     }
@@ -318,14 +318,7 @@ function htmlPage(
         pendingCommit = !!commit;
         activePage = boundedPage;
         currentOffset = targetOffset;
-        reader.style.transition = 'none';
-        reader.style.opacity = '0';
         reader.style.transform = 'translate3d(' + -targetOffset + 'px, 0, 0)';
-        reader.offsetWidth;
-        reader.style.transition = 'opacity 140ms ease-out';
-        window.requestAnimationFrame(function () {
-          reader.style.opacity = '1';
-        });
         clearTimeout(quietTimer);
         quietTimer = setTimeout(function () {
           report(pendingCommit);
@@ -494,9 +487,20 @@ function htmlPage(
       }
 
       function waitForLayout() {
+        var images = Array.from(document.images);
+        images.forEach(function (image) { image.loading = 'eager'; });
+        var fontStylesheet = document.getElementById('reader-font-stylesheet');
+        var fontStylesheetReady = !fontStylesheet || fontStylesheet.sheet
+          ? Promise.resolve()
+          : new Promise(function (resolve) {
+            fontStylesheet.addEventListener('load', resolve, { once: true });
+            fontStylesheet.addEventListener('error', resolve, { once: true });
+          });
         var resourcesReady = Promise.all([
-          document.fonts ? document.fonts.ready : Promise.resolve(),
-          Promise.all(Array.from(document.images, function (image) {
+          fontStylesheetReady.then(function () {
+            return document.fonts ? document.fonts.ready : Promise.resolve();
+          }),
+          Promise.all(images.map(function (image) {
             return image.complete ? Promise.resolve() : new Promise(function (resolve) {
               image.addEventListener('load', resolve, { once: true });
               image.addEventListener('error', resolve, { once: true });
@@ -507,10 +511,11 @@ function htmlPage(
         Promise.race([
           resourcesReady,
           new Promise(function (resolve) {
-            timeout = setTimeout(resolve, 1200);
+            timeout = setTimeout(resolve, 5000);
           })
         ]).then(function () {
           clearTimeout(timeout);
+          layout();
           window.requestAnimationFrame(function () {
             window.requestAnimationFrame(announceReady);
           });
