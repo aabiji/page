@@ -123,7 +123,7 @@ export default function App() {
           onOpenBook={(book) => void openBook(book)}
         />
       ) : screen.name === 'reader' || screen.name === 'outline' || screen.name === 'readerSettings' ? (
-        <>
+        <View style={styles.readerContainer}>
           <ReaderScreen
             book={screen.book}
             initialPage={readerPage}
@@ -139,17 +139,23 @@ export default function App() {
             onSystemBarsVisibilityChange={setReaderSystemBarsVisible}
           />
           {screen.name === 'outline' ? (
-            <SafeAreaView style={[styles.readerPage, { backgroundColor: colors.background }]}>
+            <SafeAreaView style={[styles.readerOverlay, { backgroundColor: colors.background }]}>
               <View style={styles.outlineHeader}>
-                <Pressable accessibilityLabel="Back to book" onPress={() => setScreen({ name: 'reader', book: screen.book })} style={styles.backButton}>
+                <Pressable
+                  accessibilityLabel="Back to book"
+                  onPress={() => setScreen({ name: 'reader', book: screen.book })}
+                  style={({ pressed }) => [styles.backButton, pressed && { backgroundColor: colors.surfaceMuted }]}
+                >
                   <MaterialCommunityIcons name="arrow-left" size={23} color={colors.textSecondary} />
                 </Pressable>
-                <Text style={[styles.outlineTitle, { color: colors.text }]}>Contents</Text>
+                <Text style={[styles.outlineTitle, { color: colors.text }]}>Outline</Text>
                 <View style={styles.backButton} />
               </View>
               {screen.outline.length === 0 ? (
                 <View style={styles.outlineEmpty}>
-                  <Text style={[styles.outlineMessage, { color: colors.textSecondary }]}>No contents</Text>
+                  <Text style={[styles.outlineMessage, { color: colors.textSecondary }]}>
+                    {screen.book.format === 'pdf' ? 'This PDF does not provide an outline.' : 'No contents'}
+                  </Text>
                 </View>
               ) : (
                 <FlatList
@@ -159,32 +165,51 @@ export default function App() {
                   contentContainerStyle={styles.outlineContent}
                   renderItem={({ item }) => (
                     <Pressable
-                      style={[styles.outlineItem, { paddingLeft: 16 + item.level * 18, borderBottomColor: colors.border }]}
+                      disabled={screen.book.format === 'pdf' && item.page <= 0}
+                      style={({ pressed }) => [
+                        styles.outlineItem,
+                        {
+                          paddingLeft: 16 + item.level * 18,
+                          borderBottomColor: colors.border,
+                          backgroundColor: pressed ? colors.surfaceMuted : colors.surface,
+                        },
+                        screen.book.format === 'pdf' && item.page <= 0 && styles.disabledOutlineItem,
+                      ]}
                       onPress={() => {
-                        setReaderPage(1);
+                        setReaderPage(screen.book.format === 'pdf' ? item.page : 1);
                         setReaderHref(item.href);
                         setReaderNavigationRequest((request) => request + 1);
                         setScreen({ name: 'reader', book: screen.book });
                       }}
                     >
-                      <Text style={[styles.outlineItemText, { color: colors.textSecondary }]} numberOfLines={2}>{item.title}</Text>
+                      <Text style={[styles.outlineItemText, { color: colors.textSecondary }]} numberOfLines={2}>
+                        {item.title}
+                        {screen.book.format === 'pdf' ? (item.page > 0 ? `  ·  ${item.page}` : '  ·  Page unavailable') : ''}
+                      </Text>
                     </Pressable>
                   )}
                 />
               )}
             </SafeAreaView>
           ) : screen.name === 'readerSettings' ? (
-            <ReaderSettingsScreen
-              book={screen.book}
-              onBack={() => setScreen({ name: 'reader', book: screen.book })}
-              onSaved={() => setReaderPreferencesRevision((revision) => revision + 1)}
-            />
+            <View style={styles.readerOverlay}>
+              <ReaderSettingsScreen
+                book={screen.book}
+                onBack={() => setScreen({ name: 'reader', book: screen.book })}
+                onSaved={() => setReaderPreferencesRevision((revision) => revision + 1)}
+              />
+            </View>
           ) : null}
-        </>
+        </View>
       ) : (
         <View style={[styles.loading, { backgroundColor: colors.background }]}>
           <Text style={[styles.missingFolder, { color: colors.textSecondary }]}>Choose a book folder to continue.</Text>
-          <Pressable onPress={() => setScreen({ name: 'setup' })}><Text style={[styles.chooseAgain, { color: colors.accent }]}>Choose folder</Text></Pressable>
+          <Pressable
+            onPress={() => setScreen({ name: 'setup' })}
+            style={({ pressed }) => [styles.chooseAgainButton, pressed && { backgroundColor: colors.surfaceMuted }]}
+          >
+            <Text style={[styles.chooseAgain, { color: colors.accent }]}>Choose folder</Text>
+          </Pressable>
         </View>
       )}
       </Animated.View>
@@ -194,16 +219,19 @@ export default function App() {
 
 const styles = StyleSheet.create({
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
-  readerPage: { flex: 1 },
+  readerContainer: { flex: 1 },
+  readerOverlay: { ...StyleSheet.absoluteFill },
   outlineHeader: { height: 58, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', paddingHorizontal: 12 },
-  backButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
+  backButton: { width: 40, height: 40, borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
   outlineTitle: { fontSize: 18, fontWeight: '600' },
   outlineEmpty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 48, paddingBottom: 50 },
   outlineMessage: { fontSize: 17, fontWeight: '600', marginTop: 15 },
   outlineList: { flex: 1 },
   outlineContent: { paddingHorizontal: 8 },
-  outlineItem: { minHeight: 52, justifyContent: 'center', borderBottomWidth: 1, paddingRight: 16 },
+  outlineItem: { minHeight: 52, justifyContent: 'center', borderBottomWidth: StyleSheet.hairlineWidth, paddingRight: 16, borderRadius: 4 },
+  disabledOutlineItem: { opacity: 0.6 },
   outlineItemText: { fontSize: 15, lineHeight: 21 },
   missingFolder: { fontSize: 15 },
-  chooseAgain: { fontSize: 15, fontWeight: '600', marginTop: 12 },
+  chooseAgainButton: { borderRadius: 4, paddingHorizontal: 12, paddingVertical: 8, marginTop: 8 },
+  chooseAgain: { fontSize: 15, fontWeight: '600' },
 });

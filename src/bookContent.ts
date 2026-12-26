@@ -157,19 +157,26 @@ function stripTags(value: string): string {
     .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/\s+/g, ' ').trim();
 }
 
-function htmlPage(body: string, href: string): string {
+function htmlPage(
+  body: string,
+  href: string,
+  authorStyles: string,
+  htmlAttributes: string,
+  bodyAttributes: string,
+): string {
   const chapterHref = JSON.stringify(href);
   return `<!doctype html>
-<html>
+<html${htmlAttributes ? ` ${htmlAttributes}` : ''}>
 <head>
   <meta name="viewport" content="width=device-width, initial-scale=1, user-scalable=no">
+  ${authorStyles}
   <style>
     :root {
       color-scheme: light;
       --page-background: #fffefa;
       --page-text: #292b28;
       --heading-text: #38473d;
-      --reader-font-size: 14px;
+      --reader-font-size: 16px;
     }
 
     html,
@@ -180,13 +187,15 @@ function htmlPage(body: string, href: string): string {
       overflow: hidden;
       background: var(--page-background) !important;
       color: var(--page-text) !important;
-      font-family: serif;
     }
 
     #clip {
       position: absolute;
       inset: 24px;
       overflow: hidden;
+      contain: paint;
+      isolation: isolate;
+      background: var(--page-background);
       touch-action: pan-y;
     }
 
@@ -196,24 +205,33 @@ function htmlPage(body: string, href: string): string {
       overflow: visible;
       column-gap: 0;
       column-fill: auto;
-      font-size: var(--reader-font-size) !important;
+      font-size: var(--reader-font-size);
       color: var(--page-text) !important;
       transform: translate3d(0, 0, 0);
       will-change: transform;
+      backface-visibility: hidden;
+      transition: opacity 140ms ease-out;
       -webkit-user-select: text;
       user-select: text;
     }
 
-    #reader p {
+    #reader.reader-user-font,
+    #reader.reader-user-font * {
       font-size: var(--reader-font-size) !important;
-      line-height: 1.5;
-      margin: 0 0 15px;
-      overflow-wrap: anywhere;
     }
 
-    #reader section,
-    #reader p {
-      break-inside: avoid;
+    #reader.reader-user-line-spacing,
+    #reader.reader-user-line-spacing * {
+      line-height: var(--reader-line-spacing) !important;
+    }
+
+    #reader.reader-user-family,
+    #reader.reader-user-family * {
+      font-family: var(--reader-font-family) !important;
+    }
+
+    #reader *:not(mark) {
+      color: var(--page-text) !important;
     }
 
     #reader h1,
@@ -241,7 +259,7 @@ function htmlPage(body: string, href: string): string {
     }
   </style>
 </head>
-<body>
+<body${bodyAttributes ? ` ${bodyAttributes}` : ''}>
   <div id="clip"><div id="reader">${body}</div></div>
   <div id="brightness-overlay"></div>
   <script>
@@ -255,8 +273,6 @@ function htmlPage(body: string, href: string): string {
       var totalPages = 1;
       var pointerGesture = null;
       var suppressClickUntil = 0;
-      var pendingSelectionTimer;
-      var lastSelection = '';
       var href = ${chapterHref};
 
       function pageWidth() {
@@ -287,10 +303,6 @@ function htmlPage(body: string, href: string): string {
         return activePage;
       }
 
-      function isInteractiveTarget(target) {
-        return target instanceof Element && !!target.closest('a,button,input,select,textarea');
-      }
-
       function report(commit) {
         post({
           page: currentPage(),
@@ -306,12 +318,19 @@ function htmlPage(body: string, href: string): string {
         pendingCommit = !!commit;
         activePage = boundedPage;
         currentOffset = targetOffset;
+        reader.style.transition = 'none';
+        reader.style.opacity = '0';
         reader.style.transform = 'translate3d(' + -targetOffset + 'px, 0, 0)';
+        reader.offsetWidth;
+        reader.style.transition = 'opacity 140ms ease-out';
+        window.requestAnimationFrame(function () {
+          reader.style.opacity = '1';
+        });
         clearTimeout(quietTimer);
         quietTimer = setTimeout(function () {
           report(pendingCommit);
           pendingCommit = false;
-        }, 80);
+        }, 170);
       }
 
       function goToHref(rawHref) {
@@ -342,16 +361,10 @@ function htmlPage(body: string, href: string): string {
 
       clip.addEventListener('pointerdown', function (event) {
         if (!event.isPrimary || (event.pointerType === 'mouse' && event.button !== 0)) return;
-        var selection = window.getSelection();
-        if (selection && selection.rangeCount) selection.removeAllRanges();
-        window.PageReaderSelectionRange = null;
-        lastSelection = '';
         pointerGesture = {
           id: event.pointerId,
           x: event.clientX,
-          y: event.clientY,
-          time: event.timeStamp,
-          interactive: isInteractiveTarget(event.target)
+          y: event.clientY
         };
       }, true);
 
@@ -361,22 +374,12 @@ function htmlPage(body: string, href: string): string {
         pointerGesture = null;
         var deltaX = event.clientX - gesture.x;
         var deltaY = event.clientY - gesture.y;
-        var elapsed = event.timeStamp - gesture.time;
         var selection = window.getSelection();
 
         if (selection && selection.toString().trim()) return;
         if (Math.abs(deltaX) >= 24 && Math.abs(deltaX) > Math.abs(deltaY) * 1.15) {
-          if (gesture.interactive || isInteractiveTarget(event.target)) {
-            suppressClickUntil = Date.now() + 200;
-          }
+          suppressClickUntil = Date.now() + 700;
           post({ swipe: deltaX < 0 ? 1 : -1, page: currentPage(), pages: pageCount(), href: href });
-        } else if (
-          Math.abs(deltaX) < 16 &&
-          Math.abs(deltaY) < 16 &&
-          elapsed < 350 &&
-          !isInteractiveTarget(event.target)
-        ) {
-          post({ toggle: true, href: href });
         }
       }, true);
 
@@ -385,28 +388,12 @@ function htmlPage(body: string, href: string): string {
       }, true);
 
       document.addEventListener('click', function (event) {
-        if (Date.now() >= suppressClickUntil) return;
-        suppressClickUntil = 0;
-        event.preventDefault();
-        event.stopImmediatePropagation();
+        if (Date.now() < suppressClickUntil) {
+          suppressClickUntil = 0;
+          event.preventDefault();
+          event.stopImmediatePropagation();
+        }
       }, true);
-
-      document.addEventListener('selectionchange', function () {
-        clearTimeout(pendingSelectionTimer);
-        pendingSelectionTimer = setTimeout(function () {
-          var selection = window.getSelection();
-          var selectedText = selection ? selection.toString() : '';
-          if (!selectedText.trim()) {
-            lastSelection = '';
-            return;
-          }
-          if (!selection || !selection.rangeCount) return;
-          window.PageReaderSelectionRange = selection.getRangeAt(0).cloneRange();
-          if (selectedText === lastSelection) return;
-          lastSelection = selectedText;
-          post({ selection: selectedText, href: href });
-        }, 300);
-      });
 
       window.addEventListener('resize', function () {
         var page = currentPage();
@@ -427,63 +414,78 @@ function htmlPage(body: string, href: string): string {
       });
 
       function applySettings(settings) {
-        var page = currentPage();
         var colors = settings.colors;
-        document.documentElement.style.setProperty('--reader-font-size', settings.fontSize + 'px');
         document.documentElement.style.setProperty('--page-background', colors.background);
         document.documentElement.style.setProperty('--page-text', colors.text);
         document.documentElement.style.setProperty('--heading-text', colors.heading);
         document.documentElement.style.setProperty('--reader-dim', String(1 - settings.brightness));
+        if (settings.fontSize === null) {
+          reader.classList.remove('reader-user-font');
+          document.documentElement.style.removeProperty('--reader-font-size');
+        } else {
+          reader.classList.add('reader-user-font');
+          document.documentElement.style.setProperty('--reader-font-size', settings.fontSize + 'px');
+        }
+        if (settings.lineSpacing === null) {
+          reader.classList.remove('reader-user-line-spacing');
+          document.documentElement.style.removeProperty('--reader-line-spacing');
+        } else {
+          reader.classList.add('reader-user-line-spacing');
+          document.documentElement.style.setProperty('--reader-line-spacing', String(settings.lineSpacing));
+        }
+        if (!settings.fontFamily) {
+          reader.classList.remove('reader-user-family');
+          document.documentElement.style.removeProperty('--reader-font-family');
+        } else {
+          reader.classList.add('reader-user-family');
+          document.documentElement.style.setProperty('--reader-font-family', settings.fontFamily);
+        }
+        var googleFamilies = {
+          merriweather: 'Merriweather:wght@400;700',
+          'roboto-slab': 'Roboto+Slab:wght@400;700',
+          'pt-serif': 'PT+Serif:wght@400;700',
+          roboto: 'Roboto:wght@400;700'
+        };
+        var googleFamily = googleFamilies[settings.fontFamilyId];
+        var fontStylesheet = document.getElementById('reader-font-stylesheet');
+        if (googleFamily) {
+          if (!fontStylesheet) {
+            fontStylesheet = document.createElement('link');
+            fontStylesheet.id = 'reader-font-stylesheet';
+            fontStylesheet.rel = 'stylesheet';
+            document.head.appendChild(fontStylesheet);
+          }
+          var fontUrl = 'https://fonts.googleapis.com/css2?family=' + googleFamily + '&display=swap';
+          if (fontStylesheet.href !== fontUrl) {
+            fontStylesheet.href = fontUrl;
+            fontStylesheet.onload = function () {
+              var familyName = settings.fontFamilyId === 'roboto-slab' ? '"Roboto Slab"'
+                : settings.fontFamilyId === 'pt-serif' ? '"PT Serif"'
+                  : settings.fontFamilyId === 'merriweather' ? 'Merriweather' : 'Roboto';
+              document.fonts.load('16px ' + familyName).then(function () {
+                layout();
+                measurePageCount();
+                go(currentPage(), false);
+              });
+            };
+          }
+        } else if (fontStylesheet) {
+          fontStylesheet.remove();
+        }
         layout();
         window.requestAnimationFrame(function () {
           window.requestAnimationFrame(function () {
             measurePageCount();
-            go(page, false);
+            go(currentPage(), false);
           });
         });
-      }
-
-      function highlightSelection(expectedText) {
-        try {
-          var range = window.PageReaderSelectionRange;
-          if (!range || range.toString() !== expectedText) throw new Error('The selected text changed.');
-          var walker = document.createTreeWalker(reader, NodeFilter.SHOW_TEXT);
-          var textNodes = [];
-          var node;
-          while ((node = walker.nextNode())) {
-            if (range.intersectsNode(node)) textNodes.push(node);
-          }
-          textNodes.forEach(function (textNode) {
-            var text = textNode.nodeValue || '';
-            var start = textNode === range.startContainer ? range.startOffset : 0;
-            var end = textNode === range.endContainer ? range.endOffset : text.length;
-            if (end <= start || (textNode.parentElement && textNode.parentElement.closest('mark'))) return;
-            var selectedNode = textNode;
-            if (end < selectedNode.length) selectedNode.splitText(end);
-            if (start > 0) selectedNode = selectedNode.splitText(start);
-            var mark = document.createElement('mark');
-            mark.style.backgroundColor = '#ffeb3b';
-            mark.style.color = 'inherit';
-            selectedNode.parentNode.replaceChild(mark, selectedNode);
-            mark.appendChild(selectedNode);
-          });
-          window.PageReaderSelectionRange = null;
-          var selection = window.getSelection();
-          if (selection) selection.removeAllRanges();
-          post({ highlighted: true, href: href });
-          return true;
-        } catch (error) {
-          post({ highlightError: true, href: href });
-          return false;
-        }
       }
 
       layout();
       window.PageReader = {
         go: go,
         goHref: goToHref,
-        setSettings: applySettings,
-        highlight: highlightSelection
+        setSettings: applySettings
       };
 
       function announceReady() {
@@ -562,22 +564,9 @@ async function rewriteEpubAssets(
   chapterPath: string,
   bookPath: string,
   entries: Map<string, ZipEntry>,
+  assetUris = new Map<string, string>(),
 ): Promise<string> {
-  const assetUris = new Map<string, string>();
-  const resolveAsset = async (raw: string): Promise<string> => {
-    if (assetUris.has(raw)) return assetUris.get(raw)!;
-    const decoded = raw.trim().replace(/&amp;/gi, '&');
-    if (!decoded || /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(decoded)) return raw;
-    const name = resolvePath(chapterPath, decoded.split(/[?#]/, 1)[0]);
-    const entry = entries.get(name);
-    if (!entry) return raw;
-    const extension = /\.([a-z\d]+)$/i.exec(name)?.[1]?.toLowerCase() ?? 'bin';
-    const uri = `${FileSystem.cacheDirectory}asset-${cacheKey(`${bookPath}:${name}`)}.${extension}`;
-    if (!(await FileSystem.getInfoAsync(uri)).exists) await writeEntry(bookPath, entry, uri);
-    assetUris.set(raw, uri);
-    return uri;
-  };
-
+  const resolveAsset = (raw: string) => epubAssetUri(raw, chapterPath, bookPath, entries, assetUris);
   const tagPattern = /<(?:img|image|source|video|audio|object)\b[^>]*>/gi;
   const replacements = new Map<string, string>();
   for (const match of body.matchAll(tagPattern)) {
@@ -595,6 +584,102 @@ async function rewriteEpubAssets(
     if (uri !== match[2]) content = content.replace(match[0], `url("${uri}")`);
   }
   return content;
+}
+
+async function epubAssetUri(
+  raw: string,
+  basePath: string,
+  bookPath: string,
+  entries: Map<string, ZipEntry>,
+  assetUris: Map<string, string>,
+): Promise<string> {
+  const decoded = raw.trim().replace(/&amp;/gi, '&');
+  if (!decoded || /^(?:[a-z][a-z\d+.-]*:|\/\/|#)/i.test(decoded)) return raw;
+  const name = resolvePath(basePath, decoded.split(/[?#]/, 1)[0]);
+  const cacheKeyValue = `${basePath}:${name}`;
+  const cachedUri = assetUris.get(cacheKeyValue);
+  if (cachedUri) return cachedUri;
+  const entry = entries.get(name);
+  if (!entry) return raw;
+  const extension = /\.([a-z\d]+)$/i.exec(name)?.[1]?.toLowerCase() ?? 'bin';
+  const uri = `${FileSystem.cacheDirectory}asset-${cacheKey(`${bookPath}:${name}`)}.${extension}`;
+  if (!(await FileSystem.getInfoAsync(uri)).exists) await writeEntry(bookPath, entry, uri);
+  assetUris.set(cacheKeyValue, uri);
+  return uri;
+}
+
+async function rewriteEpubCss(
+  css: string,
+  cssPath: string,
+  bookPath: string,
+  entries: Map<string, ZipEntry>,
+  assetUris: Map<string, string>,
+  seen = new Set<string>(),
+): Promise<string> {
+  if (seen.has(cssPath)) return '';
+  seen.add(cssPath);
+
+  const imports = [...css.matchAll(/@import\s+(?:url\(\s*)?(['"]?)([^'")\s;]+)\1\s*\)?([^;]*);/gi)];
+  for (const match of imports) {
+    const raw = match[2];
+    if (/^(?:[a-z][a-z\d+.-]*:|\/\/)/i.test(raw)) continue;
+    const importedPath = resolvePath(cssPath, raw);
+    const entry = entries.get(importedPath);
+    if (!entry) continue;
+    const importedCss = await readEntry(bookPath, entry);
+    let replacement = await rewriteEpubCss(importedCss, importedPath, bookPath, entries, assetUris, seen);
+    const media = match[3].trim();
+    if (media) replacement = `@media ${media} { ${replacement} }`;
+    css = css.replace(match[0], replacement);
+  }
+
+  const urls = [...css.matchAll(/url\(\s*(['"]?)(.*?)\1\s*\)/gi)];
+  for (const match of urls) {
+    const uri = await epubAssetUri(match[2], cssPath, bookPath, entries, assetUris);
+    if (uri !== match[2]) css = css.replace(match[0], `url("${uri}")`);
+  }
+  return css;
+}
+
+async function epubAuthorStyles(
+  source: string,
+  chapterPath: string,
+  bookPath: string,
+  entries: Map<string, ZipEntry>,
+  assetUris: Map<string, string>,
+): Promise<string> {
+  const head = source.match(/<head\b[^>]*>([\s\S]*?)<\/head>/i)?.[1] ?? '';
+  const styles: string[] = [];
+  for (const match of head.matchAll(/<style\b[^>]*>[\s\S]*?<\/style>|<link\b[^>]*>/gi)) {
+    const tag = match[0];
+    const inlineStyle = tag.match(/^<style\b([^>]*)>([\s\S]*?)<\/style>$/i);
+    if (inlineStyle) {
+      const css = await rewriteEpubCss(inlineStyle[2], chapterPath, bookPath, entries, assetUris);
+      styles.push(`<style${inlineStyle[1]}>${css}</style>`);
+      continue;
+    }
+    const rel = tag.match(/\brel=["']([^"']+)["']/i)?.[1] ?? '';
+    const rawHref = tag.match(/\bhref=["']([^"']+)["']/i)?.[1];
+    if (!rawHref || !rel.split(/\s+/).some((value) => value.toLowerCase() === 'stylesheet')) continue;
+    if (/^(?:https?:|\/\/)/i.test(rawHref)) {
+      styles.push(tag);
+      continue;
+    }
+    const stylesheetPath = resolvePath(chapterPath, rawHref);
+    const stylesheet = entries.get(stylesheetPath);
+    if (!stylesheet) continue;
+    const css = await rewriteEpubCss(await readEntry(bookPath, stylesheet), stylesheetPath, bookPath, entries, assetUris);
+    const media = tag.match(/\bmedia=["']([^"']+)["']/i)?.[1];
+    styles.push(`<style${media ? ` media="${media}"` : ''}>${css}</style>`);
+  }
+  return styles.join('\n');
+}
+
+function epubElementAttributes(source: string, element: 'html' | 'body'): string {
+  const attributes = source.match(new RegExp(`<${element}\\\\b([^>]*)>`, 'i'))?.[1] ?? '';
+  return [...attributes.matchAll(/\b(?:class|style|dir|lang|xml:lang)\s*=\s*(["'])(.*?)\1/gi)]
+    .map((match) => match[0])
+    .join(' ');
 }
 
 async function epubOutline(
@@ -641,7 +726,9 @@ async function prepareEpubChapter(
 
   const source = await readEntry(path, entry);
   const body = source.match(/<body\b[^>]*>([\s\S]*?)<\/body>/i)?.[1] ?? source;
-  const bodyWithAssets = await rewriteEpubAssets(body, href, path, entries);
+  const assetUris = new Map<string, string>();
+  const bodyWithAssets = await rewriteEpubAssets(body, href, path, entries, assetUris);
+  const authorStyles = await epubAuthorStyles(source, href, path, entries, assetUris);
   const content = bodyWithAssets.replace(
     /<a\b([^>]*)href=["']([^"']+)["']/gi,
     (_all, attributes: string, rawHref: string) => {
@@ -654,7 +741,13 @@ async function prepareEpubChapter(
     },
   );
 
-  await saveHtml(path, href, htmlPage(content, href));
+  await saveHtml(path, href, htmlPage(
+    content,
+    href,
+    authorStyles,
+    epubElementAttributes(source, 'html'),
+    epubElementAttributes(source, 'body'),
+  ));
 }
 
 export async function readEpub(path: string): Promise<TextBookContent> {
@@ -891,7 +984,7 @@ async function readMobi(path: string): Promise<TextBookContent> {
     if (!batch) return;
     const href = `mobi-${chapters.length}`;
     const body = batch.split(/\n\n/).map((paragraph) => `<p>${escapeHtml(paragraph)}</p>`).join('');
-    chapters.push({ href, uri: await saveHtml(path, href, htmlPage(body, href)), weight: batch.length });
+    chapters.push({ href, uri: await saveHtml(path, href, htmlPage(body, href, '', '', '')), weight: batch.length });
     batch = '';
   };
 

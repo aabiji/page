@@ -1,0 +1,285 @@
+diff --git a/node_modules/@kishannareshpal/expo-pdf/android/src/main/java/com/kishannareshpal/expopdf/KJExpoPdfModule.kt b/node_modules/@kishannareshpal/expo-pdf/android/src/main/java/com/kishannareshpal/expopdf/KJExpoPdfModule.kt
+index 53d4be0..3d11ed0 100644
+--- a/node_modules/@kishannareshpal/expo-pdf/android/src/main/java/com/kishannareshpal/expopdf/KJExpoPdfModule.kt
++++ b/node_modules/@kishannareshpal/expo-pdf/android/src/main/java/com/kishannareshpal/expopdf/KJExpoPdfModule.kt
+@@ -28,6 +28,10 @@ class KJExpoPdfModule : Module() {
+         view.setUri(uri)
+       }
+ 
++      Prop("pageIndex") { view: KJExpoPdfView, pageIndex: Int? ->
++        view.setPageIndex(pageIndex)
++      }
++
+       Prop("password") { view: KJExpoPdfView, password: String? ->
+         view.setPassword(password)
+       }
+diff --git a/node_modules/@kishannareshpal/expo-pdf/android/src/main/java/com/kishannareshpal/expopdf/KJExpoPdfView.kt b/node_modules/@kishannareshpal/expo-pdf/android/src/main/java/com/kishannareshpal/expopdf/KJExpoPdfView.kt
+index c0ff861..4683a08 100644
+--- a/node_modules/@kishannareshpal/expo-pdf/android/src/main/java/com/kishannareshpal/expopdf/KJExpoPdfView.kt
++++ b/node_modules/@kishannareshpal/expo-pdf/android/src/main/java/com/kishannareshpal/expopdf/KJExpoPdfView.kt
+@@ -12,6 +12,7 @@ import java.io.FileNotFoundException
+ import androidx.core.net.toUri
+ import com.github.barteksc.pdfviewer.util.SnapEdge
+ import com.kishannareshpal.expopdf.lib.FitMode
++import io.legere.pdfiumandroid.PdfDocument
+ 
+ class KJExpoPdfView(context: Context, appContext: AppContext) : ExpoView(context, appContext) {
+   companion object {
+@@ -37,6 +38,8 @@ class KJExpoPdfView(context: Context, appContext: AppContext) : ExpoView(context
+   }
+ 
+   private var uri: Uri? = null
++  private var pageIndex: Int = 0
++  private var isDocumentLoaded: Boolean = false
+   private var password: String? = null
+   private var isPagingEnabled: Boolean = DEFAULT_PAGING_ENABLED
+   private var isDoubleTapZoomEnabled: Boolean = DEFAULT_DOUBLE_TAP_ZOOM_ENABLED
+@@ -62,6 +65,7 @@ class KJExpoPdfView(context: Context, appContext: AppContext) : ExpoView(context
+ 
+   override fun onDetachedFromWindow() {
+     super.onDetachedFromWindow()
++    this.isDocumentLoaded = false
+     this.pdfView.recycle()
+   }
+ 
+@@ -80,6 +84,15 @@ class KJExpoPdfView(context: Context, appContext: AppContext) : ExpoView(context
+     this.reloadPdf()
+   }
+ 
++  fun setPageIndex(pageIndex: Int?) {
++    val nextPageIndex = (pageIndex ?: 0).coerceAtLeast(0)
++    if (this.pageIndex == nextPageIndex) return
++    this.pageIndex = nextPageIndex
++    if (this.isDocumentLoaded) {
++      this.pdfView.jumpTo(nextPageIndex, true)
++    }
++  }
++
+   fun setPassword(password: String?) {
+     this.password = password;
+     this.reloadPdf()
+@@ -126,6 +139,7 @@ class KJExpoPdfView(context: Context, appContext: AppContext) : ExpoView(context
+   }
+ 
+   private fun reloadPdf() {
++    this.isDocumentLoaded = false
+     if (!this.pdfView.isRecycled) {
+       this.pdfView.recycle()
+     }
+@@ -160,13 +174,18 @@ class KJExpoPdfView(context: Context, appContext: AppContext) : ExpoView(context
+         this.contentPadding.bottom
+       )
+       .onLoad { pageCount ->
++        this.pageIndex = this.pageIndex.coerceAtMost(pageCount - 1)
++        this.isDocumentLoaded = true
++        this.pdfView.jumpTo(this.pageIndex, false)
+         this.onLoadComplete(
+           mapOf(
+-            "pageCount" to pageCount
++            "pageCount" to pageCount,
++            "outline" to this.pdfView.tableOfContents.map(::outlineItem)
+           )
+         )
+       }
+       .onPageChange { pageIndex, pageCount ->
++        this.pageIndex = pageIndex
+         this.onPageChanged(
+           mapOf(
+             "pageIndex" to pageIndex,
+@@ -208,11 +227,17 @@ class KJExpoPdfView(context: Context, appContext: AppContext) : ExpoView(context
+   override fun onAttachedToWindow() {
+     super.onAttachedToWindow()
+ 
+-    if (!this.pdfView.isRecycled) {
++    if (this.pdfView.isRecycled && this.uri != null) {
+       this.reloadPdf()
+     }
+   }
+ 
++  private fun outlineItem(bookmark: PdfDocument.Bookmark): Map<String, Any?> = mapOf(
++    "title" to bookmark.title,
++    "pageIndex" to bookmark.pageIdx.toInt(),
++    "children" to bookmark.children.map(::outlineItem)
++  )
++
+   private fun reportError(error: ErrorCode, message: String) {
+     this.onError(
+       mapOf(
+diff --git a/node_modules/@kishannareshpal/expo-pdf/build/pdf-view.d.ts b/node_modules/@kishannareshpal/expo-pdf/build/pdf-view.d.ts
+index 43d4a70..05cd24c 100644
+--- a/node_modules/@kishannareshpal/expo-pdf/build/pdf-view.d.ts
++++ b/node_modules/@kishannareshpal/expo-pdf/build/pdf-view.d.ts
+@@ -10,6 +10,10 @@ type BaseProps = ViewProps & {
+      * - a local file path (e.g., file:///…)
+      */
+     uri: string;
++    /**
++     * Zero-based page index to display.
++     */
++    pageIndex?: number;
+     /**
+      * Password used to open password-protected or encrypted PDFs.
+      * If not provided, locked documents will fail to load.
+diff --git a/node_modules/@kishannareshpal/expo-pdf/build/pdf-view.js b/node_modules/@kishannareshpal/expo-pdf/build/pdf-view.js
+index 28d2b99..b79a3af 100644
+--- a/node_modules/@kishannareshpal/expo-pdf/build/pdf-view.js
++++ b/node_modules/@kishannareshpal/expo-pdf/build/pdf-view.js
+@@ -4,7 +4,7 @@ import { StyleSheet } from 'react-native';
+ import { forwardNativeEventTo } from './utils';
+ const NativePdfView = requireNativeView('KJExpoPdf');
+ export const PdfView = ({ style, onLoadComplete, onError, onPageChanged, ...props }) => {
+-    return (<NativePdfView style={[styles.container, style]} uri={props.uri} doubleTapToZoom={props.doubleTapToZoom} horizontal={props.horizontal} pageGap={props.pageGap} pagingEnabled={props.pagingEnabled} password={props.password} contentPadding={props.contentPadding} fitMode={props.fitMode} autoScale={props.autoScale} pageColorInverted={props.pageColorInverted} onLoadComplete={forwardNativeEventTo(onLoadComplete)} onPageChanged={forwardNativeEventTo(onPageChanged)} onError={forwardNativeEventTo(onError)}/>);
++    return (<NativePdfView style={[styles.container, style]} uri={props.uri} pageIndex={props.pageIndex} doubleTapToZoom={props.doubleTapToZoom} horizontal={props.horizontal} pageGap={props.pageGap} pagingEnabled={props.pagingEnabled} password={props.password} contentPadding={props.contentPadding} fitMode={props.fitMode} autoScale={props.autoScale} pageColorInverted={props.pageColorInverted} onLoadComplete={forwardNativeEventTo(onLoadComplete)} onPageChanged={forwardNativeEventTo(onPageChanged)} onError={forwardNativeEventTo(onError)}/>);
+ };
+ const styles = StyleSheet.create({
+     container: {
+diff --git a/node_modules/@kishannareshpal/expo-pdf/build/types.d.ts b/node_modules/@kishannareshpal/expo-pdf/build/types.d.ts
+index 7cfd59f..b4af713 100644
+--- a/node_modules/@kishannareshpal/expo-pdf/build/types.d.ts
++++ b/node_modules/@kishannareshpal/expo-pdf/build/types.d.ts
+@@ -1,5 +1,11 @@
++export type PdfOutlineItem = {
++    title: string;
++    pageIndex: number;
++    children: PdfOutlineItem[];
++};
+ export type OnLoadCompleteEventPayload = {
+     pageCount: number;
++    outline?: PdfOutlineItem[];
+ };
+ export type OnPageChangedEventPayload = {
+     pageIndex: number;
+diff --git a/node_modules/@kishannareshpal/expo-pdf/ios/KJExpoPdfModule.swift b/node_modules/@kishannareshpal/expo-pdf/ios/KJExpoPdfModule.swift
+index 80acd41..c3080c2 100644
+--- a/node_modules/@kishannareshpal/expo-pdf/ios/KJExpoPdfModule.swift
++++ b/node_modules/@kishannareshpal/expo-pdf/ios/KJExpoPdfModule.swift
+@@ -19,6 +19,10 @@ public class KJExpoPdfModule: Module {
+         view.setUri(uri)
+       }
+ 
++      Prop("pageIndex") { (view: KJExpoPdfView, pageIndex: Int?) in
++        view.setPageIndex(pageIndex)
++      }
++
+       Prop("password") { (view: KJExpoPdfView, password: String?) in
+         view.setPassword(password)
+       }
+diff --git a/node_modules/@kishannareshpal/expo-pdf/ios/KJExpoPdfView.swift b/node_modules/@kishannareshpal/expo-pdf/ios/KJExpoPdfView.swift
+index 0012792..20e060c 100644
+--- a/node_modules/@kishannareshpal/expo-pdf/ios/KJExpoPdfView.swift
++++ b/node_modules/@kishannareshpal/expo-pdf/ios/KJExpoPdfView.swift
+@@ -25,6 +25,13 @@ class KJExpoPdfView: ExpoView {
+     case passwordIncorrect = "password_incorrect"
+   }
+ 
++  func setPageIndex(_ index: Int?) {
++    guard let index else { return }
++    self.pageIndex = max(0, index)
++    guard let page = self.pdfView.document?.page(at: self.pageIndex) else { return }
++    self.pdfView.go(to: page)
++  }
++
+   private let pdfView = PDFView()
+ 
+   private var lastLayoutBounds: CGRect = .zero
+@@ -32,6 +39,7 @@ class KJExpoPdfView: ExpoView {
+ 
+   // - MARK: Props
+   private var documentURL: URL? = nil
++  private var pageIndex: Int = 0
+   private var password: String? = nil
+   private var isPagingEnabled: Bool = DEFAULT_PAGING_ENABLED
+   private var isDoubleTapZoomEnabled: Bool = DEFAULT_DOUBLE_TAP_ZOOM_ENABLED
+@@ -206,6 +214,7 @@ class KJExpoPdfView: ExpoView {
+       "pageIndex": document.index(for: page),
+       "pageCount": document.pageCount,
+     ])
++    self.pageIndex = document.index(for: page)
+   }
+ 
+   @objc private func handleDocumentChanged() {
+@@ -215,11 +224,30 @@ class KJExpoPdfView: ExpoView {
+     
+     DispatchQueue.main.async {
+       self.onLoadComplete([
+-        "pageCount": document.pageCount
++        "pageCount": document.pageCount,
++        "outline": self.outlineItems(from: document.outlineRoot)
+       ])
+     }
+   }
+ 
++  private func outlineItems(from outline: PDFOutline?) -> [[String: Any]] {
++    guard let outline else { return [] }
++    return (0..<outline.numberOfChildren).compactMap { index in
++      guard let child = outline.child(at: index) else { return nil }
++      let pageIndex: Int
++      if let page = child.destination?.page, let document = self.pdfView.document {
++        pageIndex = document.index(for: page)
++      } else {
++        pageIndex = -1
++      }
++      return [
++        "title": child.label ?? "",
++        "pageIndex": pageIndex,
++        "children": self.outlineItems(from: child),
++      ]
++    }
++  }
++
+   private func reloadPdf() {
+     guard let document = self.loadDocument() else {
+       return
+@@ -244,6 +272,9 @@ class KJExpoPdfView: ExpoView {
+     self.pdfView.document = document
+ 
+     self.autoScale(resetScrollOffset: !self.isFirstLayoutComplete)
++    DispatchQueue.main.async {
++      self.setPageIndex(self.pageIndex)
++    }
+ 
+   }
+ 
+diff --git a/node_modules/@kishannareshpal/expo-pdf/src/pdf-view.tsx b/node_modules/@kishannareshpal/expo-pdf/src/pdf-view.tsx
+index e158e4f..c4da70a 100644
+--- a/node_modules/@kishannareshpal/expo-pdf/src/pdf-view.tsx
++++ b/node_modules/@kishannareshpal/expo-pdf/src/pdf-view.tsx
+@@ -15,6 +15,11 @@ type BaseProps = ViewProps & {
+    */
+   uri: string;
+ 
++  /**
++   * Zero-based page index to display.
++   */
++  pageIndex?: number;
++
+   /**
+    * Password used to open password-protected or encrypted PDFs.
+    * If not provided, locked documents will fail to load.
+@@ -121,6 +126,7 @@ export const PdfView = ({
+     <NativePdfView
+       style={[styles.container, style]}
+       uri={props.uri}
++      pageIndex={props.pageIndex}
+       doubleTapToZoom={props.doubleTapToZoom}
+       horizontal={props.horizontal}
+       pageGap={props.pageGap}
+diff --git a/node_modules/@kishannareshpal/expo-pdf/src/types.ts b/node_modules/@kishannareshpal/expo-pdf/src/types.ts
+index 1f2984e..48bd54f 100644
+--- a/node_modules/@kishannareshpal/expo-pdf/src/types.ts
++++ b/node_modules/@kishannareshpal/expo-pdf/src/types.ts
+@@ -1,4 +1,13 @@
+-export type OnLoadCompleteEventPayload = { pageCount: number }
++export type PdfOutlineItem = {
++  title: string;
++  pageIndex: number;
++  children: PdfOutlineItem[];
++}
++
++export type OnLoadCompleteEventPayload = {
++  pageCount: number;
++  outline?: PdfOutlineItem[];
++}
+ 
+ export type OnPageChangedEventPayload = { pageIndex: number, pageCount: number }
+ 

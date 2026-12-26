@@ -91,7 +91,12 @@ export function LibraryScreen({ folderUris, onAddFolder, onRemoveFolder, onOpenB
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
       <View style={styles.header}>
         <Text style={[styles.heading, { color: colors.text }]}>Books</Text>
-        <Pressable accessibilityLabel="Manage book folders" accessibilityRole="button" onPress={() => setFoldersVisible(true)} style={[styles.settingsButton, { backgroundColor: colors.surfaceMuted }]}>
+        <Pressable
+          accessibilityLabel="Manage book folders"
+          accessibilityRole="button"
+          onPress={() => setFoldersVisible(true)}
+          style={({ pressed }) => [styles.settingsButton, { backgroundColor: pressed ? colors.border : colors.surfaceMuted }]}
+        >
           <MaterialCommunityIcons name="folder-multiple-outline" size={23} color={colors.textSecondary} />
         </Pressable>
       </View>
@@ -130,10 +135,18 @@ export function LibraryScreen({ folderUris, onAddFolder, onRemoveFolder, onOpenB
             <Text style={[styles.sheetText, { color: colors.subtle }]}>
               “{pendingDelete?.title}” will be deleted from your device. This can’t be undone.
             </Text>
-            <Pressable onPress={() => void confirmDelete()} style={[styles.deleteButton, { backgroundColor: colors.danger }]}>
-              <Text style={styles.deleteText}>Delete book</Text>
+            <Pressable
+              onPress={() => void confirmDelete()}
+              style={({ pressed }) => [styles.deleteButton, { backgroundColor: pressed ? colors.accentMuted : colors.danger }]}
+            >
+              {({ pressed }) => (
+                <Text style={[styles.deleteText, { color: pressed ? colors.text : '#fff' }]}>Delete book</Text>
+              )}
             </Pressable>
-            <Pressable onPress={() => setPendingDelete(null)} style={styles.cancelButton}>
+            <Pressable
+              onPress={() => setPendingDelete(null)}
+              style={({ pressed }) => [styles.cancelButton, pressed && { backgroundColor: colors.surfaceMuted }]}
+            >
               <Text style={[styles.cancelText, { color: colors.textSecondary }]}>Keep book</Text>
             </Pressable>
           </Pressable>
@@ -145,7 +158,11 @@ export function LibraryScreen({ folderUris, onAddFolder, onRemoveFolder, onOpenB
             <View style={styles.handle} />
             <View style={styles.folderHeader}>
               <Text style={[styles.sheetTitle, { color: colors.text }]}>Book folders</Text>
-              <Pressable accessibilityLabel="Close folders" onPress={() => setFoldersVisible(false)} style={styles.closeButton}>
+              <Pressable
+                accessibilityLabel="Close folders"
+                onPress={() => setFoldersVisible(false)}
+                style={({ pressed }) => [styles.closeButton, pressed && { backgroundColor: colors.surfaceMuted }]}
+              >
                 <MaterialCommunityIcons name="close" size={22} color={colors.textSecondary} />
               </Pressable>
             </View>
@@ -156,7 +173,11 @@ export function LibraryScreen({ folderUris, onAddFolder, onRemoveFolder, onOpenB
                 <View style={[styles.folderRow, { borderBottomColor: colors.border }]}>
                   <MaterialCommunityIcons name="folder-outline" size={21} color={colors.accent} />
                   <Text style={[styles.folderName, { color: colors.textSecondary }]} numberOfLines={2}>{folderLabel(item)}</Text>
-                  <Pressable accessibilityLabel={`Remove ${folderLabel(item)}`} onPress={() => onRemoveFolder(item)} style={styles.removeFolder}>
+                  <Pressable
+                    accessibilityLabel={`Remove ${folderLabel(item)}`}
+                    onPress={() => onRemoveFolder(item)}
+                    style={({ pressed }) => [styles.removeFolder, pressed && { backgroundColor: colors.surfaceMuted }]}
+                  >
                     <MaterialCommunityIcons name="delete-outline" size={21} color={colors.danger} />
                   </Pressable>
                 </View>
@@ -165,10 +186,17 @@ export function LibraryScreen({ folderUris, onAddFolder, onRemoveFolder, onOpenB
             <Pressable
               accessibilityRole="button"
               onPress={onAddFolder}
-              style={[styles.addFolderButton, { backgroundColor: colors.accent }]}
+              style={({ pressed }) => [
+                styles.addFolderButton,
+                { backgroundColor: pressed ? colors.accentMuted : colors.accent },
+              ]}
             >
-              <MaterialCommunityIcons name="folder-plus-outline" size={20} color="#fff" />
-              <Text style={styles.addFolderText}>Add folder</Text>
+              {({ pressed }) => (
+                <>
+                  <MaterialCommunityIcons name="folder-plus-outline" size={20} color={pressed ? colors.text : '#fff'} />
+                  <Text style={[styles.addFolderText, { color: pressed ? colors.text : '#fff' }]}>Add folder</Text>
+                </>
+              )}
             </Pressable>
           </Pressable>
         </Pressable>
@@ -181,27 +209,27 @@ const styles = StyleSheet.create({
   screen: { flex: 1, backgroundColor: '#f7f7f2' },
   header: { paddingHorizontal: 24, paddingTop: 10, paddingBottom: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   heading: { color: '#25312c', fontSize: 18, fontWeight: '600', letterSpacing: -0.3, marginTop: 4 },
-  settingsButton: { width: 44, height: 44, borderRadius: 15, backgroundColor: '#e9eee9', alignItems: 'center', justifyContent: 'center' },
+  settingsButton: { width: 40, height: 40, borderRadius: 4, backgroundColor: '#e9eee9', alignItems: 'center', justifyContent: 'center' },
   grid: { paddingHorizontal: 22, paddingBottom: 30 },
   row: { justifyContent: 'space-between' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },
   empty: { flex: 1, alignItems: 'center', justifyContent: 'center', paddingHorizontal: 42, paddingBottom: 50 },
   emptyTitle: { color: '#34483e', fontSize: 18, fontWeight: '600', textAlign: 'center' },
   scrim: { flex: 1, justifyContent: 'flex-end', backgroundColor: 'rgba(22,31,26,0.38)' },
-  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 25, borderTopRightRadius: 25, paddingHorizontal: 25, paddingTop: 12, paddingBottom: 30 },
+  sheet: { backgroundColor: '#fff', borderTopLeftRadius: 6, borderTopRightRadius: 6, paddingHorizontal: 25, paddingTop: 12, paddingBottom: 30 },
   handle: { width: 38, height: 4, borderRadius: 3, backgroundColor: '#d9dfdb', alignSelf: 'center', marginBottom: 23 },
   sheetTitle: { color: '#26352d', fontSize: 21, fontWeight: '700' },
   sheetText: { color: '#7b8780', fontSize: 14, lineHeight: 21, marginTop: 9, marginBottom: 23 },
-  deleteButton: { height: 51, backgroundColor: '#a74f43', borderRadius: 13, justifyContent: 'center', alignItems: 'center' },
+  deleteButton: { height: 48, backgroundColor: '#a74f43', borderRadius: 4, justifyContent: 'center', alignItems: 'center' },
   deleteText: { color: '#fff', fontSize: 15, fontWeight: '600' },
-  cancelButton: { height: 48, justifyContent: 'center', alignItems: 'center', marginTop: 7 },
+  cancelButton: { height: 44, borderRadius: 4, justifyContent: 'center', alignItems: 'center', marginTop: 7 },
   cancelText: { color: '#506057', fontSize: 15, fontWeight: '600' },
-  folderSheet: { backgroundColor: '#fff', maxHeight: '80%', borderTopLeftRadius: 25, borderTopRightRadius: 25, paddingHorizontal: 22, paddingTop: 12, paddingBottom: 24 },
+  folderSheet: { backgroundColor: '#fff', maxHeight: '80%', borderTopLeftRadius: 6, borderTopRightRadius: 6, paddingHorizontal: 22, paddingTop: 12, paddingBottom: 24 },
   folderHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between', marginBottom: 8 },
-  closeButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  closeButton: { width: 40, height: 40, borderRadius: 4, alignItems: 'center', justifyContent: 'center' },
   folderRow: { minHeight: 58, flexDirection: 'row', alignItems: 'center', borderBottomWidth: StyleSheet.hairlineWidth, gap: 12 },
   folderName: { flex: 1, fontSize: 14 },
-  removeFolder: { width: 42, height: 44, justifyContent: 'center', alignItems: 'center' },
-  addFolderButton: { height: 49, borderRadius: 13, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 9, marginTop: 16 },
+  removeFolder: { width: 40, height: 40, borderRadius: 4, justifyContent: 'center', alignItems: 'center' },
+  addFolderButton: { height: 46, borderRadius: 4, flexDirection: 'row', justifyContent: 'center', alignItems: 'center', gap: 9, marginTop: 16 },
   addFolderText: { color: '#fff', fontSize: 15, fontWeight: '600' },
 });

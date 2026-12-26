@@ -1,40 +1,66 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 
-export type ReaderTheme = 'system' | 'dark' | 'light' | 'sepia' | 'solarized-light' | 'solarized-dark';
+export type ReaderTheme = 'black-on-white' | 'white-on-black' | 'white-on-grey' | 'sepia';
+export type ReaderFontFamily = 'publisher' | 'merriweather' | 'roboto-slab' | 'pt-serif' | 'roboto' | 'helvetica';
 
 export type ReaderPreferences = {
-  fontSize: number;
+  fontSize: number | null;
   theme: ReaderTheme;
   brightness: number;
+  fontFamily: ReaderFontFamily;
+  lineSpacing: number | null;
 };
 
 export const MIN_READER_FONT_SIZE = 12;
 export const MAX_READER_FONT_SIZE = 32;
 export const MIN_READER_BRIGHTNESS = 0.4;
+export const MIN_READER_LINE_SPACING = 1;
+export const MAX_READER_LINE_SPACING = 2.2;
 
 export const DEFAULT_READER_PREFERENCES: ReaderPreferences = {
-  fontSize: 14,
-  theme: 'system',
+  fontSize: null,
+  theme: 'black-on-white',
   brightness: 1,
+  fontFamily: 'publisher',
+  lineSpacing: null,
 };
 
 export const READER_THEMES: { id: ReaderTheme; label: string; background: string; text: string; heading: string }[] = [
-  { id: 'dark', label: 'Dark', background: '#17191b', text: '#f0f0eb', heading: '#ffffff' },
-  { id: 'light', label: 'Light', background: '#fffefa', text: '#292b28', heading: '#38473d' },
-  { id: 'sepia', label: 'Sepia', background: '#f2e8d5', text: '#493c2b', heading: '#624b31' },
-  { id: 'solarized-light', label: 'Solarized light', background: '#fdf6e3', text: '#586e75', heading: '#657b83' },
-  { id: 'solarized-dark', label: 'Solarized dark', background: '#002b36', text: '#839496', heading: '#93a1a1' },
+  { id: 'black-on-white', label: 'Black on white', background: '#ffffff', text: '#111111', heading: '#111111' },
+  { id: 'white-on-black', label: 'White on black', background: '#090909', text: '#f5f5f5', heading: '#ffffff' },
+  { id: 'white-on-grey', label: 'White on grey', background: '#555555', text: '#ffffff', heading: '#ffffff' },
+  { id: 'sepia', label: 'Sepia', background: '#f3e7d2', text: '#493a29', heading: '#5b462f' },
 ];
 
-export function readerThemeFor(theme: ReaderTheme, isDark: boolean) {
-  const selectedTheme = theme === 'system' ? (isDark ? 'dark' : 'light') : theme;
-  return READER_THEMES.find((item) => item.id === selectedTheme) ?? READER_THEMES[1];
+export const READER_FONT_FAMILIES: { id: ReaderFontFamily; label: string; css: string }[] = [
+  { id: 'publisher', label: 'Publisher', css: '' },
+  { id: 'merriweather', label: 'Merriweather', css: 'Merriweather, Georgia, serif' },
+  { id: 'roboto-slab', label: 'Roboto Slab', css: '"Roboto Slab", Georgia, serif' },
+  { id: 'pt-serif', label: 'PT Serif', css: '"PT Serif", Georgia, serif' },
+  { id: 'roboto', label: 'Roboto', css: 'Roboto, Arial, sans-serif' },
+  { id: 'helvetica', label: 'Helvetica', css: 'Helvetica, Arial, sans-serif' },
+];
+
+export function readerThemeFor(theme: ReaderTheme) {
+  return READER_THEMES.find((item) => item.id === theme) ?? READER_THEMES[0];
 }
 
 const preferenceWrites = new Map<string, Promise<void>>();
 
 function isReaderTheme(value: unknown): value is ReaderTheme {
-  return value === 'system' || READER_THEMES.some((theme) => theme.id === value);
+  return READER_THEMES.some((theme) => theme.id === value);
+}
+
+function normalizeTheme(value: unknown): ReaderTheme {
+  if (value === 'dark' || value === 'solarized-dark') return 'white-on-black';
+  if (value === 'light') return 'black-on-white';
+  if (value === 'solarized-light') return 'white-on-grey';
+  if (value === 'sepia-contrast') return 'sepia';
+  return isReaderTheme(value) ? value : DEFAULT_READER_PREFERENCES.theme;
+}
+
+function isReaderFontFamily(value: unknown): value is ReaderFontFamily {
+  return READER_FONT_FAMILIES.some((family) => family.id === value);
 }
 
 function normalizePreferences(value: unknown): ReaderPreferences {
@@ -44,13 +70,21 @@ function normalizePreferences(value: unknown): ReaderPreferences {
 
   const stored = value as Partial<ReaderPreferences>;
   return {
-    fontSize: typeof stored.fontSize === 'number' && Number.isFinite(stored.fontSize)
+    fontSize: stored.fontSize === null
+      ? null
+      : typeof stored.fontSize === 'number' && Number.isFinite(stored.fontSize)
       ? Math.max(MIN_READER_FONT_SIZE, Math.min(MAX_READER_FONT_SIZE, stored.fontSize))
       : DEFAULT_READER_PREFERENCES.fontSize,
-    theme: isReaderTheme(stored.theme) ? stored.theme : DEFAULT_READER_PREFERENCES.theme,
+    theme: normalizeTheme(stored.theme),
     brightness: typeof stored.brightness === 'number' && Number.isFinite(stored.brightness)
       ? Math.max(MIN_READER_BRIGHTNESS, Math.min(1, stored.brightness))
       : DEFAULT_READER_PREFERENCES.brightness,
+    fontFamily: isReaderFontFamily(stored.fontFamily) ? stored.fontFamily : DEFAULT_READER_PREFERENCES.fontFamily,
+    lineSpacing: stored.lineSpacing === null
+      ? null
+      : typeof stored.lineSpacing === 'number' && Number.isFinite(stored.lineSpacing)
+        ? Math.max(MIN_READER_LINE_SPACING, Math.min(MAX_READER_LINE_SPACING, stored.lineSpacing))
+        : DEFAULT_READER_PREFERENCES.lineSpacing,
   };
 }
 

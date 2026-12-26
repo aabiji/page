@@ -11,7 +11,6 @@ const SUPPORTED_EXTENSIONS = new Set(['epub', 'mobi', 'pdf']);
 const booksByFolder = new Map<string, Book[]>();
 const coverLoads = new Map<string, Promise<string | undefined>>();
 let refreshedCopyId = 0;
-
 export async function loadBooksFolders(): Promise<string[]> {
   const storedFolders = await AsyncStorage.getItem(FOLDERS_KEY);
   if (storedFolders) {

@@ -1,7 +1,8 @@
 import { MaterialCommunityIcons } from '@expo/vector-icons';
 import type { AppColors } from '../appTheme';
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
+  ActivityIndicator,
   Animated,
   Image,
   PanResponder,
@@ -24,6 +25,8 @@ type Props = {
 };
 
 export function BookTile({ book, page, index, colors, onOpen, onDelete }: Props) {
+  const [PdfView, setPdfView] = useState<typeof import('@kishannareshpal/expo-pdf').PdfView | null>(null);
+  const [pdfPreviewError, setPdfPreviewError] = useState(false);
   const verticalOffset = useRef(new Animated.Value(0)).current;
   const responder = useRef(
     PanResponder.create({
@@ -42,13 +45,62 @@ export function BookTile({ book, page, index, colors, onOpen, onDelete }: Props)
     }),
   ).current;
 
+  useEffect(() => {
+    if (book.format !== 'pdf') {
+      setPdfView(null);
+      setPdfPreviewError(false);
+      return;
+    }
+
+    let active = true;
+    setPdfView(null);
+    setPdfPreviewError(false);
+    import('@kishannareshpal/expo-pdf').then((module) => {
+      if (active) setPdfView(() => module.PdfView);
+    }).catch((error: unknown) => {
+      if (active) {
+        console.warn('Could not load the PDF cover preview.', book.title, error);
+        setPdfPreviewError(true);
+      }
+    });
+    return () => { active = false; };
+  }, [book.format, book.title]);
+
   return (
     <View style={styles.container}>
       <Animated.View style={{ transform: [{ translateY: verticalOffset }] }} {...responder.panHandlers}>
-        <Pressable accessibilityRole="button" onPress={onOpen}>
+        <Pressable
+          accessibilityRole="button"
+          onPress={onOpen}
+          style={({ pressed }) => [styles.tileButton, pressed && { backgroundColor: colors.surfaceMuted }]}
+        >
           <View style={[styles.cover, { backgroundColor: COVER_COLORS[index % COVER_COLORS.length] }]}>
             {book.cover ? (
               <Image source={{ uri: book.cover }} style={styles.coverImage} resizeMode="cover" />
+            ) : book.format === 'pdf' ? (
+              PdfView && !pdfPreviewError ? (
+                <PdfView
+                  pointerEvents="none"
+                  style={styles.coverImage}
+                  uri={book.uri}
+                  pageIndex={0}
+                  fitMode="both"
+                  doubleTapToZoom={false}
+                  onError={(error) => {
+                    console.warn('Could not render PDF cover preview.', book.title, error);
+                    setPdfPreviewError(true);
+                  }}
+                />
+              ) : pdfPreviewError ? (
+                <View style={styles.coverInset}>
+                  <MaterialCommunityIcons name="file-alert-outline" size={25} color="#fff" />
+                  <Text style={styles.coverFormat}>PREVIEW UNAVAILABLE</Text>
+                </View>
+              ) : (
+                <View style={styles.coverInset}>
+                  <ActivityIndicator color="#fff" />
+                </View>
+              )
             ) : (
               <View style={styles.coverInset}>
                 <MaterialCommunityIcons name="book-open-page-variant-outline" size={25} color="#fff" />
@@ -67,9 +119,11 @@ export function BookTile({ book, page, index, colors, onOpen, onDelete }: Props)
 
 const styles = StyleSheet.create({
   container: { width: '48%', marginBottom: 24 },
+  tileButton: { borderRadius: 4 },
   cover: {
     aspectRatio: 0.72,
-    borderRadius: 9,
+    borderRadius: 4,
+    overflow: 'hidden',
     padding: 11,
     shadowColor: '#1d2521',
     shadowOffset: { width: 2, height: 5 },
@@ -85,7 +139,7 @@ const styles = StyleSheet.create({
     borderWidth: 1,
     padding: 10,
   },
-  coverImage: { flex: 1, width: '100%', borderRadius: 5 },
+  coverImage: { flex: 1, width: '100%', borderRadius: 3 },
   coverTitle: {
     color: '#fff',
     fontSize: 17,
