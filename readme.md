@@ -1,20 +1,28 @@
-## Run
+# Page
 
-```sh
-npm install
-npm start
+Ebook reader app built with React Native that supports epub, mobi and pdf files.
+Load books from select directories and read them in a simple reader interface.
+
+<table>
+  <tr>
+    <td align="center">
+      <img src="screenshots/home-screen.jpg" alt="Home screen" width="260" />
+    </td>
+    <td align="center">
+      <img src="screenshots/reader-screen.jpg" alt="Reader screen" width="260" />
+    </td>
+  </tr>
+</table>
+
+To run development builds:
+```bash
+npm install && npm expo start
 ```
 
-EPUB and MOBI books can be read in Expo Go. PDF books use `react-native-pdf`
-and cached first-page thumbnails use `react-native-pdf-thumbnail`; both require
-an installed development build (for Android, run `npx expo run:android`).
-PDFs scroll vertically and save their last-read page. EPUB chapters are
-prepared in serial batches of five to keep scrolling ahead of rendering.
+To build for Android:
+```bash
+npx expo prebuild --clean
+cd android && ./gradlew assembleRelease
+```
 
-Reflowable-book settings include page themes, publisher or reader-selected
-typography, font size, line spacing, and brightness. PDF settings include
-brightness. EPUB rendering preserves publisher stylesheets and embedded fonts,
-with reader settings available as overrides. PDF bookmarks are shown when
-provided by the document. Library tiles cache first-page previews for PDFs and
-EPUBs. Text selection uses Android's native selection controls. No package
-patches are required.
+Licensed under MIT.
