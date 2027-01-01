@@ -17,6 +17,7 @@ import { LibraryScreen } from './src/screens/LibraryScreen';
 import { ReaderScreen } from './src/screens/ReaderScreen';
 import { ReaderSettingsScreen } from './src/screens/ReaderSettingsScreen';
 import { SetupScreen } from './src/screens/SetupScreen';
+import type { PdfViewport } from 'react-native-better-pdf';
 import {
   loadBookLocation,
   loadBookMetadata,
@@ -40,6 +41,7 @@ export default function App() {
   const [screen, setScreen] = useState<Screen | null>(null);
   const [folderUris, setFolderUris] = useState<string[]>([]);
   const [readerPage, setReaderPage] = useState(1);
+  const [readerPdfViewport, setReaderPdfViewport] = useState<PdfViewport | undefined>();
   const [readerHref, setReaderHref] = useState<string | undefined>();
   const [readerNavigationRequest, setReaderNavigationRequest] = useState(0);
   const [readerPreferencesRevision, setReaderPreferencesRevision] = useState(0);
@@ -126,7 +128,18 @@ export default function App() {
       const savedPage = book.format === 'pdf'
         ? progress[book.uri] ?? location?.page ?? 1
         : location?.page ?? progress[book.uri] ?? 1;
+      const savedViewportMatchesPage = Boolean(
+        location && Math.round(location.page) === Math.round(savedPage),
+      );
       setReaderPage(Math.max(1, Math.round(savedPage)));
+      setReaderPdfViewport(book.format === 'pdf' && location
+        ? {
+            page: Math.max(0, Math.round(savedPage) - 1),
+            x: savedViewportMatchesPage ? location.x ?? 0 : 0,
+            y: savedViewportMatchesPage ? location.y ?? 0 : 0,
+            scale: savedViewportMatchesPage ? location.scale ?? 1 : 1,
+          }
+        : undefined);
       setReaderHref(location?.href);
       setScreen({ name: 'reader', book: { ...book, ...metadata } });
     } catch (error) {
@@ -159,6 +172,7 @@ export default function App() {
           <ReaderScreen
             book={screen.book}
             initialPage={readerPage}
+            initialPdfViewport={readerPdfViewport}
             initialHref={readerHref}
             navigationRequest={readerNavigationRequest}
             preferencesRevision={readerPreferencesRevision}

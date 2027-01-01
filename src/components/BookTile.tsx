@@ -57,12 +57,22 @@ export function BookTile({ book, progressPercent, colors, onOpen, onDelete }: Pr
               </View>
             )}
           </View>
+          {progressPercent > 0 &&
+            <View
+              accessibilityLabel={`${progressPercent}% read`}
+              style={[styles.progressTrack, { backgroundColor: colors.surfaceMuted }]}
+            >
+              <View
+                style={[
+                  styles.progressFill,
+                  { width: `${Math.max(0, Math.min(progressPercent, 100))}%` },
+                ]}
+              />
+            </View>
+          }
           <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>{book.title}</Text>
           {book.author && (
             <Text style={[styles.author, { color: colors.subtle }]} numberOfLines={1}>{book.author}</Text>
-          )}
-          {progressPercent > 0 && (
-            <Text style={[styles.progress, { color: colors.textSecondary }]}>{progressPercent}% read</Text>
           )}
         </Pressable>
       </Animated.View>
@@ -83,7 +93,8 @@ const styles = StyleSheet.create({
     padding: 18,
   },
   coverImage: { flex: 1, width: '100%' },
+  progressTrack: { height: 4, marginTop: 7, overflow: 'hidden' },
+  progressFill: { height: '100%', backgroundColor: '#72a8ff' },
   title: { fontFamily: APP_FONT.semibold, fontSize: 15, lineHeight: 20, marginTop: 11 },
   author: { fontFamily: APP_FONT.regular, fontSize: 12, marginTop: 3 },
-  progress: { fontFamily: APP_FONT.regular, fontSize: 12, marginTop: 4 },
 });

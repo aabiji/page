@@ -5,17 +5,17 @@
     "version": "1.0.0",
     "orientation": "portrait",
     "userInterfaceStyle": "automatic",
-    "icon": "./assets/images/app-icon.png",
+    "icon": "./assets/app-light.png",
     "platforms": [
       "android"
     ],
     "android": {
       "package": "com.page.reader",
-      "icon": "./assets/images/app-light.png",
+      "icon": "./assets/app-light.png",
       "adaptiveIcon": {
-        "foregroundImage": "./assets/images/app-light.png",
+        "foregroundImage": "./assets/app-light.png",
         "backgroundColor": "#2b184d",
-        "monochromeImage": "./assets/images/app-monochrome.png"
+        "monochromeImage": "./assets/app-monochrome.png"
       }
     },
     "plugins": [
@@ -23,7 +23,7 @@
       [
         "expo-splash-screen",
         {
-          "image": "./assets/images/splash-light.png",
+          "image": "./assets/splash-light.png",
           "backgroundColor": "#2b184d",
           "imageWidth": 200
         }

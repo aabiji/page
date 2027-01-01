@@ -10,7 +10,6 @@ const PROGRESS_PERCENT_KEY = 'page.readingProgressPercent';
 const LOCATION_KEY = 'page.readingLocations';
 const LAST_OPENED_KEY = 'page.lastOpenedBooks';
 const PAGE_COUNTS_KEY = 'page.chapterPageCounts';
-const PDF_PAGE_COUNT_KEY = 'page.pdfPageCounts';
 const SUPPORTED_EXTENSIONS = new Set(['epub', 'mobi', 'pdf']);
 const booksByFolder = new Map<string, Book[]>();
 const coverLoads = new Map<string, Promise<string | undefined>>();
@@ -252,7 +251,15 @@ export async function loadBookMetadata(book: Book): Promise<EpubMetadata> {
   return load;
 }
 
-export async function loadBookLocation(uri: string): Promise<{ href: string; page: number } | null> {
+export type BookLocation = {
+  href: string;
+  page: number;
+  x?: number;
+  y?: number;
+  scale?: number;
+};
+
+export async function loadBookLocation(uri: string): Promise<BookLocation | null> {
   await bookWriteQueues.get(uri)?.catch(() => undefined);
   const stored = await AsyncStorage.getItem(LOCATION_KEY);
   if (!stored) return null;
@@ -262,8 +269,16 @@ export async function loadBookLocation(uri: string): Promise<{ href: string; pag
       const location = (locations as Record<string, unknown>)[uri];
       if (location && typeof location === 'object') {
         const value = location as Record<string, unknown>;
-        if (typeof value.href === 'string' && typeof value.page === 'number') {
-          return { href: value.href, page: value.page };
+        if (typeof value.href === 'string' && Number.isFinite(value.page)) {
+          return {
+            href: value.href,
+            page: value.page as number,
+            ...(typeof value.x === 'number' && Number.isFinite(value.x) ? { x: value.x } : {}),
+            ...(typeof value.y === 'number' && Number.isFinite(value.y) ? { y: value.y } : {}),
+            ...(typeof value.scale === 'number' && Number.isFinite(value.scale) && value.scale > 0
+              ? { scale: value.scale }
+              : {}),
+          };
         }
       }
     }
@@ -273,21 +288,26 @@ export async function loadBookLocation(uri: string): Promise<{ href: string; pag
   return null;
 }
 
-export async function saveBookLocation(uri: string, href: string, page: number): Promise<void> {
+export async function saveBookLocation(
+  uri: string,
+  href: string,
+  page: number,
+  viewport?: { x: number; y: number; scale: number },
+): Promise<void> {
   return queueBookWrite(uri, async () => {
     const stored = await AsyncStorage.getItem(LOCATION_KEY);
-    let locations: Record<string, { href: string; page: number }> = {};
+    let locations: Record<string, BookLocation> = {};
     if (stored) {
       try {
         const parsed: unknown = JSON.parse(stored);
         if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
-          locations = parsed as Record<string, { href: string; page: number }>;
+          locations = parsed as Record<string, BookLocation>;
         }
       } catch (error) {
         console.warn('Could not update saved reading locations.', error);
       }
     }
-    locations[uri] = { href, page };
+    locations[uri] = { href, page, ...viewport };
     await AsyncStorage.setItem(LOCATION_KEY, JSON.stringify(locations));
   });
 }
@@ -334,23 +354,6 @@ export async function saveChapterPageCount(
     }
     counts[chapterIndex] = pageCount;
     await AsyncStorage.setItem(key, JSON.stringify(counts));
-  });
-}
-
-export async function loadPdfPageCount(uri: string): Promise<number | null> {
-  await bookWriteQueues.get(uri)?.catch(() => undefined);
-  const stored = await AsyncStorage.getItem(`${PDF_PAGE_COUNT_KEY}:${cacheKey(uri)}`);
-  if (!stored) return null;
-  const count = Number(stored);
-  return Number.isInteger(count) && count > 0 ? count : null;
-}
-
-export async function savePdfPageCount(uri: string, pageCount: number): Promise<void> {
-  if (!Number.isInteger(pageCount) || pageCount < 1) {
-    throw new Error('PDF page count must be a positive integer.');
-  }
-  return queueBookWrite(uri, async () => {
-    await AsyncStorage.setItem(`${PDF_PAGE_COUNT_KEY}:${cacheKey(uri)}`, String(pageCount));
   });
 }
 

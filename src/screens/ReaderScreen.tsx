@@ -15,7 +15,14 @@ import {
   useWindowDimensions,
   View,
 } from 'react-native';
-import Pdf, { type TableContent } from 'react-native-pdf';
+import {
+  PdfView,
+  type PdfOutlineItem,
+  type PdfPageChangeEvent,
+  type PdfViewport,
+  type PdfViewportChangeEvent,
+  type PdfViewRef,
+} from 'react-native-better-pdf';
 import { WebView } from 'react-native-webview';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { useAppTheme } from '../appTheme';
@@ -28,11 +35,9 @@ import {
 import {
   copyBookToCache,
   loadChapterPageCounts,
-  loadPdfPageCount,
   saveBookProgressPercent,
   saveBookLocation,
   saveChapterPageCount,
-  savePdfPageCount,
   saveBookProgress,
 } from '../storage';
 import {
@@ -90,14 +95,14 @@ function bookProgressAtPage(chapters: BookChapter[], counts: number[], index: nu
   return (bookPageNumber(pageCounts, index, page) - 1) / Math.max(1, totalPages - 1);
 }
 
-function flattenPdfOutline(items: TableContent[], level = 0): OutlineItem[] {
+function flattenPdfOutline(items: PdfOutlineItem[], level = 0): OutlineItem[] {
   return items.flatMap((item) => [
     {
       title: item.title,
-      page: item.pageIdx < 0 ? 0 : item.pageIdx + 1,
+      page: item.page === undefined ? 0 : item.page + 1,
       level,
     },
-    ...flattenPdfOutline(item.children ?? [], level + 1),
+    ...flattenPdfOutline(item.children, level + 1),
   ]);
 }
 
@@ -105,6 +110,7 @@ function flattenPdfOutline(items: TableContent[], level = 0): OutlineItem[] {
 type Props = {
   book: Book;
   initialPage: number;
+  initialPdfViewport?: PdfViewport;
   initialHref?: string;
   navigationRequest: number;
   preferencesRevision: number;
@@ -118,7 +124,7 @@ type Props = {
 };
 
 export function ReaderScreen({
-  book, initialPage, initialHref, navigationRequest, preferencesRevision, active,
+  book, initialPage, initialPdfViewport, initialHref, navigationRequest, preferencesRevision, active,
   onBack, onOutline, onSettings, onPageChange, onLocationChange,
   onSystemBarsVisibilityChange,
 }: Props) {
@@ -127,6 +133,7 @@ export function ReaderScreen({
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const webViewRef = useRef<WebView>(null);
+  const pdfRef = useRef<PdfViewRef>(null);
   const openingPage = useRef(initialPage).current;
   const chapterNeedsReveal = useRef(true);
   const pageOpacity = useRef(new Animated.Value(0)).current;
@@ -142,8 +149,8 @@ export function ReaderScreen({
   const locationHref = useRef(initialHref ?? '');
   const previousNavigationRequest = useRef(navigationRequest);
   const pageRef = useRef(openingPage);
+  const pdfViewportRef = useRef<PdfViewport | null>(initialPdfViewport ?? null);
   const [page, setPage] = useState(openingPage);
-  const [pdfRequestedPage, setPdfRequestedPage] = useState(openingPage);
   const [pageCount, setPageCount] = useState(1);
   const [cachedBookPath, setCachedBookPath] = useState<string | null>(null);
   const [chapterIndex, setChapterIndex] = useState(0);
@@ -181,7 +188,10 @@ export function ReaderScreen({
   ]);
   const previousPageLayoutKey = useRef(pageLayoutKey);
   const initialSettingsScript = settingsScript(readerSettings);
-  const pdfSource = useMemo(() => ({ uri: cachedBookPath ?? '' }), [cachedBookPath]);
+  const pdfSource = useMemo(
+    () => cachedBookPath ? { filePath: cachedBookPath } : null,
+    [cachedBookPath],
+  );
 
   const onReaderTouchStart = useCallback((event: NativeSyntheticEvent<NativeTouchEvent>) => {
     const { pageX, pageY, touches } = event.nativeEvent;
@@ -266,15 +276,11 @@ export function ReaderScreen({
     }
   }, [book.uri, chapters]);
 
-  const persistPdfPosition = useCallback((value: number) => {
-    const pageNumber = Math.max(1, Math.round(value));
-    const pageProgress = pdfPageCountRef.current > 1
-      ? (pageNumber - 1) / (pdfPageCountRef.current - 1)
-      : 0;
-    void Promise.all([
-      saveBookLocation(book.uri, '', pageNumber),
-      saveBookProgressPercent(book.uri, pageProgress),
-    ]).catch((error: unknown) => {
+  const persistPdfPosition = useCallback((viewport: PdfViewport) => {
+    const pageNumber = Math.max(1, Math.min(pdfPageCountRef.current, pageRef.current));
+    const savedViewport = { ...viewport, page: pageNumber - 1 };
+    pdfViewportRef.current = savedViewport;
+    void saveBookLocation(book.uri, '', pageNumber, savedViewport).catch((error: unknown) => {
       console.warn('Could not save PDF reading position.', error);
       Alert.alert('Progress not saved', 'Page could not save your latest reading position.');
     });
@@ -286,17 +292,38 @@ export function ReaderScreen({
       console.warn('PDF viewer reported an invalid page count.', value);
       return;
     }
-    if (pdfPageCountRef.current === count) return;
     pdfPageCountRef.current = count;
     setPdfPageCount(count);
-    void savePdfPageCount(book.uri, count).catch((error: unknown) => {
-      console.warn('Could not save PDF page count.', error);
+  }, []);
+
+  const onPdfPageChange = useCallback(({ page: pdfPage, pageCount: count }: PdfPageChangeEvent) => {
+    updatePdfPageCount(count);
+    const currentPage = Math.max(1, Math.min(count, pdfPage + 1));
+    pageRef.current = currentPage;
+    setPage(currentPage);
+    onPageChange(currentPage);
+    if (pdfViewportRef.current) {
+      persistPdfPosition({ ...pdfViewportRef.current, page: pdfPage });
+    }
+    const pageProgress = count > 1 ? (currentPage - 1) / (count - 1) : 0;
+    void saveBookProgressPercent(book.uri, pageProgress).catch((error: unknown) => {
+      console.warn('Could not save PDF reading progress.', error);
     });
-  }, [book.uri]);
+  }, [book.uri, onPageChange, persistPdfPosition, updatePdfPageCount]);
+
+  const onPdfViewportChange = useCallback(({ viewport }: PdfViewportChangeEvent) => {
+    pdfViewportRef.current = viewport;
+    persistPdfPosition(viewport);
+  }, [persistPdfPosition]);
 
   useEffect(() => () => {
     if (book.format === 'pdf' && pdfLoadedRef.current) {
-      persistPdfPosition(pageRef.current);
+      void pdfRef.current?.getViewport().then(({ viewport }) => {
+        persistPdfPosition(viewport);
+      }).catch((error: unknown) => {
+        console.warn('Could not read the final PDF reading position.', error);
+        if (pdfViewportRef.current) persistPdfPosition(pdfViewportRef.current);
+      });
     } else if (book.format !== 'pdf' && locationHref.current) {
       void persistPage(pageRef.current, locationHref.current, chapterIndexRef.current);
     }
@@ -369,18 +396,17 @@ export function ReaderScreen({
     if (format === 'pdf') {
       setPage(openingPage);
       pageRef.current = openingPage;
+      pdfViewportRef.current = initialPdfViewport ?? {
+        page: Math.max(0, openingPage - 1),
+        x: 0,
+        y: 0,
+        scale: 1,
+      };
       pdfLoadedRef.current = false;
       pdfPageCountRef.current = 1;
       setPdfPageCount(1);
       setPdfError(null);
       setCachedBookPath(null);
-      loadPdfPageCount(book.uri).then((count) => {
-        if (!active || pdfLoadedRef.current || count === null) return;
-        pdfPageCountRef.current = count;
-        setPdfPageCount(count);
-      }).catch((error: unknown) => {
-        console.warn('Could not load saved PDF page count.', error);
-      });
       copyBookToCache(book).then((path) => {
         if (!active) return;
         setCachedBookPath(path);
@@ -440,7 +466,7 @@ export function ReaderScreen({
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [book, openingPage, pageOpacity, preferences !== null]);
+  }, [book, initialPdfViewport, openingPage, pageOpacity, preferences !== null]);
 
   useEffect(() => {
     webViewRef.current?.injectJavaScript(initialSettingsScript);
@@ -494,7 +520,7 @@ export function ReaderScreen({
       const targetPage = Math.max(1, Math.min(initialPage, pdfPageCount));
       pageRef.current = targetPage;
       setPage(targetPage);
-      setPdfRequestedPage(targetPage);
+      pdfRef.current?.goToPage(targetPage - 1, { animated: false });
       return;
     }
 
@@ -656,41 +682,35 @@ export function ReaderScreen({
       ) : book.format === 'pdf' ? (
         <View style={[styles.pdfArea, { top: 0, bottom: 0, backgroundColor: readerTheme.background }]}>
           {cachedBookPath && !pdfError ? (
-            <Pdf
+            <PdfView
+              ref={pdfRef}
               style={[styles.pdfViewer, { backgroundColor: readerTheme.background }]}
-              progressContainerStyle={{ backgroundColor: readerTheme.background }}
               source={pdfSource}
-              page={pdfRequestedPage}
-              horizontal={false}
+              initialPage={Math.max(0, openingPage - 1)}
+              initialViewport={initialPdfViewport}
               enablePaging
-              enableAntialiasing
-              fitPolicy={0}
-              spacing={0}
-              onLoadComplete={(count, _path, _size, contents) => {
+              enableTextSelection
+              fitPolicy="width"
+              pageSpacing={0}
+              initialScale={1}
+              onLoad={({ pageCount: count }) => {
                 pdfLoadedRef.current = true;
                 updatePdfPageCount(count);
-                setOutline(flattenPdfOutline(contents ?? []));
-                const startPage = Math.max(1, Math.min(pdfRequestedPage, count));
-                setPage(startPage);
-                pageRef.current = startPage;
-                if (startPage !== pdfRequestedPage) setPdfRequestedPage(startPage);
-                onPageChange(startPage);
-                persistPdfPosition(startPage);
+                const savedPage = pdfViewportRef.current?.page ?? openingPage - 1;
+                onPdfPageChange({ page: Math.max(0, Math.min(count - 1, savedPage)), pageCount: count });
+                void pdfRef.current?.getOutline().then((items) => {
+                  setOutline(flattenPdfOutline(items));
+                }).catch((error: unknown) => {
+                  console.warn('Could not read PDF outline.', error);
+                  setOutline([]);
+                });
               }}
-              onPageChanged={(nextPage, count) => {
-                if (!pdfLoadedRef.current) return;
-                const boundedPage = Math.max(1, Math.min(nextPage, count));
-                updatePdfPageCount(count);
-                setPage(boundedPage);
-                pageRef.current = boundedPage;
-                onPageChange(boundedPage);
-                persistPdfPosition(boundedPage);
-              }}
+              onPageChange={onPdfPageChange}
+              onViewportChange={onPdfViewportChange}
               onError={(error) => {
                 console.warn('Could not display this PDF.', error);
-                setPdfError(error instanceof Error ? error.message : 'This PDF could not be displayed.');
+                setPdfError(error.message || 'This PDF could not be displayed.');
               }}
-              renderActivityIndicator={() => <ActivityIndicator size="large" color={colors.accent} />}
             />
           ) : (
             <View style={styles.pdfUnavailable}>
@@ -812,8 +832,7 @@ export function ReaderScreen({
                       const targetPage = 1 + Math.round(value);
                       setPage(targetPage);
                       pageRef.current = targetPage;
-                      setPdfRequestedPage(targetPage);
-                      persistPdfPosition(targetPage);
+                      pdfRef.current?.goToPage(targetPage - 1, { animated: false });
                     } else {
                       seekBookProgress(value / 1000);
                     }

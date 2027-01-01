@@ -4,7 +4,6 @@ import {
   ActivityIndicator,
   Alert,
   FlatList,
-  Image,
   Modal,
   Pressable,
   StyleSheet,
@@ -15,6 +14,7 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAppTheme } from '../appTheme';
 import { APP_FONT } from '../appTypography';
 import { BookTile } from '../components/BookTile';
+import Logo from '../../assets/logo.svg';
 import {
   deleteBook,
   folderLabel,
@@ -113,7 +113,7 @@ export function LibraryScreen({ folderUris, onAddFolder, onRemoveFolder, onOpenB
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
       <View style={styles.header}>
-        <Image source={require('../../assets/images/splash-light.png')} style={styles.logo} resizeMode="contain" />
+        <Logo width={62} height={24} viewBox="187 304 883 344" style={styles.logo} />
         <Pressable
           accessibilityLabel="Add books"
           accessibilityRole="button"
@@ -224,8 +224,8 @@ export function LibraryScreen({ folderUris, onAddFolder, onRemoveFolder, onOpenB
 
 const styles = StyleSheet.create({
   screen: { flex: 1 },
-  header: { paddingHorizontal: 24, paddingTop: 10, paddingBottom: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  logo: { width: 150, height: 56, transform: [{ translateX: -18 }, { translateY: -9 }] },
+  header: { paddingHorizontal: 22, paddingTop: 10, paddingBottom: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  logo: { width: 62, height: 24 },
   addBooksButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   grid: { paddingHorizontal: 22, paddingBottom: 30 },
   row: { justifyContent: 'space-between' },
