@@ -2,6 +2,7 @@ export type Book = {
   uri: string;
   title: string;
   format: 'epub' | 'mobi' | 'pdf';
+  author?: string;
   cover?: string;
   lastOpened?: number;
 };

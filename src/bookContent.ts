@@ -5,6 +5,7 @@ import type { OutlineItem } from './types';
 // EPUB/HTML parsing lives here; each chapter is stored as a separate WebView document.
 export type BookChapter = { href: string; uri: string; weight: number };
 export type TextBookContent = { chapters: BookChapter[]; outline: OutlineItem[] };
+export type EpubMetadata = { title?: string; author?: string };
 
 type ZipEntry = { name: string; flags: number; method: number; size: number; offset: number };
 
@@ -153,8 +154,22 @@ function resolvePath(base: string, href: string): string {
 }
 
 function stripTags(value: string): string {
-  return value.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ').replace(/&amp;/gi, '&')
-    .replace(/&lt;/gi, '<').replace(/&gt;/gi, '>').replace(/\s+/g, ' ').trim();
+  return value.replace(/<[^>]*>/g, ' ').replace(/\s+/g, ' ').trim()
+    .replace(/&#x([0-9a-f]+);/gi, (entity, value: string) => {
+      const codePoint = Number.parseInt(value, 16);
+      return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : entity;
+    })
+    .replace(/&#([0-9]+);/g, (entity, value: string) => {
+      const codePoint = Number.parseInt(value, 10);
+      return codePoint <= 0x10ffff ? String.fromCodePoint(codePoint) : entity;
+    })
+    .replace(/&(?:amp|lt|gt|quot|apos);/gi, (entity) => ({
+      '&amp;': '&',
+      '&lt;': '<',
+      '&gt;': '>',
+      '&quot;': '"',
+      '&apos;': "'",
+    }[entity.toLowerCase()] ?? entity));
 }
 
 function htmlPage(
@@ -210,7 +225,7 @@ function htmlPage(
       transform: translate3d(0, 0, 0);
       will-change: transform;
       backface-visibility: hidden;
-      transition: none;
+      transition: transform 220ms ease;
       -webkit-user-select: text;
       user-select: text;
     }
@@ -755,13 +770,36 @@ async function prepareEpubChapter(
   ));
 }
 
-export async function readEpub(path: string): Promise<TextBookContent> {
+async function readEpubPackage(path: string): Promise<{ entries: Map<string, ZipEntry>; opfPath: string; opf: string }> {
   const entries = await zipIndexFor(path);
   const container = entries.get('META-INF/container.xml');
   if (!container) throw new Error('This EPUB has no container metadata.');
   const opfPath = (await readEntry(path, container)).match(/full-path=["']([^"']+)["']/i)?.[1];
   if (!opfPath || !entries.has(opfPath)) throw new Error('This EPUB has no readable OPF metadata.');
   const opf = await readEntry(path, entries.get(opfPath)!);
+  return { entries, opfPath, opf };
+}
+
+export async function readEpubMetadata(path: string): Promise<EpubMetadata> {
+  const { opf } = await readEpubPackage(path);
+  const metadata = opf.match(/<(?:[\w.-]+:)?metadata\b[^>]*>([\s\S]*?)<\/(?:[\w.-]+:)?metadata>/i)?.[1] ?? opf;
+  const readField = (name: 'title' | 'creator') => {
+    const value = metadata.match(new RegExp(
+      `<(?:[\\w.-]+:)?${name}\\b[^>]*>([\\s\\S]*?)<\\/(?:[\\w.-]+:)?${name}>`,
+      'i',
+    ))?.[1];
+    return value ? stripTags(value) : undefined;
+  };
+  const title = readField('title');
+  const author = readField('creator');
+  return {
+    ...(title ? { title } : {}),
+    ...(author ? { author } : {}),
+  };
+}
+
+export async function readEpub(path: string): Promise<TextBookContent> {
+  const { entries, opfPath, opf } = await readEpubPackage(path);
   const manifest = new Map<string, string>();
   for (const tag of opf.matchAll(/<item\b[^>]*>/gi)) {
     const id = tag[0].match(/\bid=["']([^"']+)["']/i)?.[1];

@@ -1,9 +1,10 @@
-import { Folder, FolderPlus, Folders, Trash2, X } from 'lucide-react-native';
+import { Folder, Plus, Trash2, X } from 'lucide-react-native';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ActivityIndicator,
   Alert,
   FlatList,
+  Image,
   Modal,
   Pressable,
   StyleSheet,
@@ -14,7 +15,15 @@ import { SafeAreaView, useSafeAreaInsets } from 'react-native-safe-area-context'
 import { useAppTheme } from '../appTheme';
 import { APP_FONT } from '../appTypography';
 import { BookTile } from '../components/BookTile';
-import { deleteBook, folderLabel, getCachedBooks, listBooks, loadBookCover, loadProgress } from '../storage';
+import {
+  deleteBook,
+  folderLabel,
+  getCachedBooks,
+  listBooks,
+  loadBookCover,
+  loadBookMetadata,
+  loadReadingProgressPercent,
+} from '../storage';
 import type { Book } from '../types';
 
 type Props = {
@@ -38,7 +47,7 @@ export function LibraryScreen({ folderUris, onAddFolder, onRemoveFolder, onOpenB
   const refresh = useCallback(async () => {
     if (!getCachedBooks(folderUris)) setLoading(true);
     try {
-      const [nextBooks, nextProgress] = await Promise.all([listBooks(folderUris), loadProgress()]);
+      const [nextBooks, nextProgress] = await Promise.all([listBooks(folderUris), loadReadingProgressPercent()]);
       setBooks(nextBooks);
       setProgress(nextProgress);
       setLoading(false);
@@ -48,6 +57,18 @@ export function LibraryScreen({ folderUris, onAddFolder, onRemoveFolder, onOpenB
         void (async () => {
           for (const book of nextBooks) {
             if (generation !== coverGeneration.current) return;
+            if (book.format === 'epub') {
+              try {
+                const metadata = await loadBookMetadata(book);
+                if (generation === coverGeneration.current) {
+                  setBooks((current) => current.map((item) =>
+                    item.uri === book.uri ? { ...item, ...metadata } : item,
+                  ));
+                }
+              } catch (error) {
+                console.warn('Could not read EPUB metadata.', book.title, error);
+              }
+            }
             if (book.format === 'mobi' || book.cover) continue;
             const cover = await loadBookCover(book);
             if (cover && generation === coverGeneration.current) {
@@ -92,14 +113,14 @@ export function LibraryScreen({ folderUris, onAddFolder, onRemoveFolder, onOpenB
   return (
     <SafeAreaView style={[styles.screen, { backgroundColor: colors.background }]}>
       <View style={styles.header}>
-        <Text style={[styles.heading, { color: colors.text }]}>Library</Text>
+        <Image source={require('../../assets/images/splash-light.png')} style={styles.logo} resizeMode="contain" />
         <Pressable
-          accessibilityLabel="Manage book folders"
+          accessibilityLabel="Add books"
           accessibilityRole="button"
           onPress={() => setFoldersVisible(true)}
-          style={({ pressed }) => [styles.settingsButton, { backgroundColor: pressed ? colors.border : colors.surfaceMuted }]}
+          style={({ pressed }) => [styles.addBooksButton, pressed && { opacity: 0.72 }]}
         >
-          <Folders size={23} color={colors.textSecondary} />
+          <Plus size={24} color={colors.accent} />
         </Pressable>
       </View>
       {loading ? (
@@ -119,7 +140,7 @@ export function LibraryScreen({ folderUris, onAddFolder, onRemoveFolder, onOpenB
             <BookTile
               book={item}
               colors={colors}
-              page={progress[item.uri] ?? 1}
+              progressPercent={Math.round((progress[item.uri] ?? 0) * 100)}
               onOpen={() => onOpenBook(item)}
               onDelete={() => setPendingDelete(item)}
             />
@@ -191,10 +212,7 @@ export function LibraryScreen({ folderUris, onAddFolder, onRemoveFolder, onOpenB
               ]}
             >
               {({ pressed }) => (
-                <>
-                  <FolderPlus size={20} color={pressed ? colors.text : colors.background} />
-                  <Text style={[styles.addFolderText, { color: pressed ? colors.text : colors.background }]}>Add folder</Text>
-                </>
+                <Text style={[styles.addFolderText, { color: pressed ? colors.text : colors.background }]}>Add folder</Text>
               )}
             </Pressable>
           </Pressable>
@@ -207,8 +225,8 @@ export function LibraryScreen({ folderUris, onAddFolder, onRemoveFolder, onOpenB
 const styles = StyleSheet.create({
   screen: { flex: 1 },
   header: { paddingHorizontal: 24, paddingTop: 10, paddingBottom: 12, flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
-  heading: { fontFamily: APP_FONT.semibold, fontSize: 25, marginTop: 4 },
-  settingsButton: { width: 40, height: 40, alignItems: 'center', justifyContent: 'center' },
+  logo: { width: 150, height: 56, transform: [{ translateX: -18 }, { translateY: -9 }] },
+  addBooksButton: { width: 44, height: 44, alignItems: 'center', justifyContent: 'center' },
   grid: { paddingHorizontal: 22, paddingBottom: 30 },
   row: { justifyContent: 'space-between' },
   center: { flex: 1, justifyContent: 'center', alignItems: 'center' },

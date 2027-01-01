@@ -15,13 +15,13 @@ import type { Book } from '../types';
 
 type Props = {
   book: Book;
-  page: number;
+  progressPercent: number;
   colors: AppColors;
   onOpen: () => void;
   onDelete: () => void;
 };
 
-export function BookTile({ book, page, colors, onOpen, onDelete }: Props) {
+export function BookTile({ book, progressPercent, colors, onOpen, onDelete }: Props) {
   const verticalOffset = useRef(new Animated.Value(0)).current;
   const responder = useRef(
     PanResponder.create({
@@ -58,8 +58,11 @@ export function BookTile({ book, page, colors, onOpen, onDelete }: Props) {
             )}
           </View>
           <Text style={[styles.title, { color: colors.text }]} numberOfLines={2}>{book.title}</Text>
-          {page > 1 && (
-            <Text style={[styles.progress, { color: colors.textSecondary }]}>Page {Math.round(page)}</Text>
+          {book.author && (
+            <Text style={[styles.author, { color: colors.subtle }]} numberOfLines={1}>{book.author}</Text>
+          )}
+          {progressPercent > 0 && (
+            <Text style={[styles.progress, { color: colors.textSecondary }]}>{progressPercent}% read</Text>
           )}
         </Pressable>
       </Animated.View>
@@ -81,5 +84,6 @@ const styles = StyleSheet.create({
   },
   coverImage: { flex: 1, width: '100%' },
   title: { fontFamily: APP_FONT.semibold, fontSize: 15, lineHeight: 20, marginTop: 11 },
+  author: { fontFamily: APP_FONT.regular, fontSize: 12, marginTop: 3 },
   progress: { fontFamily: APP_FONT.regular, fontSize: 12, marginTop: 4 },
 });

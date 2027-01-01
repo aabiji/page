@@ -1,4 +1,4 @@
-import { ArrowLeft } from 'lucide-react-native';
+import { ArrowLeft, ChevronRight } from 'lucide-react-native';
 import Slider from '@react-native-community/slider';
 import { useEffect, useState } from 'react';
 import {
@@ -78,7 +78,6 @@ export function ReaderSettingsScreen({ book, onBack, onSaved }: Props) {
         <ScrollView contentContainerStyle={styles.content}>
           {book.format !== 'pdf' && (
             <View>
-              <Text style={[styles.section, { color: colors.subtle }]}>TEXT SIZE</Text>
               <View style={[styles.card, { backgroundColor: colors.surface }]}>
                 <View style={styles.settingHeader}>
                   <Text style={[styles.label, { color: colors.text }]}>Font size</Text>
@@ -104,26 +103,6 @@ export function ReaderSettingsScreen({ book, onBack, onSaved }: Props) {
                 </View>
               </View>
 
-              <Text style={[styles.section, { color: colors.subtle }]}>FONT FAMILY</Text>
-              <View style={styles.optionsGrid}>
-                {READER_FONT_FAMILIES.map((family) => (
-                  <Pressable
-                    key={family.id}
-                    accessibilityRole="button"
-                    accessibilityState={{ selected: preferences.fontFamily === family.id }}
-                    onPress={() => updatePreferences({ ...preferences, fontFamily: family.id })}
-                    style={({ pressed }) => [
-                      styles.optionChip,
-                      { backgroundColor: preferences.fontFamily === family.id ? colors.accent : colors.surface },
-                      pressed && { backgroundColor: colors.surfaceMuted },
-                    ]}
-                  >
-                    <Text style={[styles.optionText, { color: preferences.fontFamily === family.id ? colors.background : colors.text }]}>{family.label}</Text>
-                  </Pressable>
-                ))}
-              </View>
-
-              <Text style={[styles.section, { color: colors.subtle }]}>LINE SPACING</Text>
               <View style={[styles.card, { backgroundColor: colors.surface }]}>
                 <View style={styles.settingHeader}>
                   <Text style={[styles.label, { color: colors.text }]}>Line spacing</Text>
@@ -151,10 +130,56 @@ export function ReaderSettingsScreen({ book, onBack, onSaved }: Props) {
             </View>
           )}
 
+          <View style={[styles.card, { backgroundColor: colors.surface }]}>
+            <View style={styles.settingHeader}>
+              <Text style={[styles.label, { color: colors.text }]}>Page brightness</Text>
+              <Text style={[styles.value, { color: colors.accent }]}>{Math.round(preferences.brightness * 100)}%</Text>
+            </View>
+            <Slider
+              accessibilityLabel="Page brightness"
+              minimumValue={MIN_READER_BRIGHTNESS}
+              maximumValue={1}
+              step={0.05}
+              value={preferences.brightness}
+              onValueChange={(brightness) => setPreferences((current) => ({ ...current, brightness }))}
+              onSlidingComplete={(brightness) => updatePreferences({ ...preferences, brightness })}
+              minimumTrackTintColor={colors.accent}
+              maximumTrackTintColor={colors.surfaceMuted}
+              thumbTintColor={colors.accent}
+            />
+            <View style={styles.sliderLabels}>
+              <Text style={[styles.hint, { color: colors.subtle }]}>Dim</Text>
+              <Text style={[styles.hint, { color: colors.subtle }]}>Bright</Text>
+            </View>
+          </View>
+
+          {book.format !== 'pdf' && (
+            <>
+              <Text style={[styles.section, { color: colors.subtle }]}>FONT FAMILY</Text>
+              <View style={styles.optionsGrid}>
+                {READER_FONT_FAMILIES.map((family) => (
+                  <Pressable
+                    key={family.id}
+                    accessibilityRole="button"
+                    accessibilityState={{ selected: preferences.fontFamily === family.id }}
+                    onPress={() => updatePreferences({ ...preferences, fontFamily: family.id })}
+                    style={({ pressed }) => [
+                      styles.optionChip,
+                      { backgroundColor: preferences.fontFamily === family.id ? colors.accent : colors.surface },
+                      pressed && { backgroundColor: colors.surfaceMuted },
+                    ]}
+                  >
+                    <Text style={[styles.optionText, { color: preferences.fontFamily === family.id ? colors.background : colors.text }]}>{family.label}</Text>
+                  </Pressable>
+                ))}
+              </View>
+            </>
+          )}
+
           {book.format !== 'pdf' && (
             <>
               <Text style={[styles.section, { color: colors.subtle }]}>PAGE THEME</Text>
-              <ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={styles.themeCarousel}>
+              <ScrollView horizontal showsHorizontalScrollIndicator contentContainerStyle={styles.themeCarousel}>
                 {READER_THEMES.map((theme) => (
                   <Pressable
                     key={theme.id}
@@ -179,30 +204,6 @@ export function ReaderSettingsScreen({ book, onBack, onSaved }: Props) {
               </ScrollView>
             </>
           )}
-
-          <Text style={[styles.section, { color: colors.subtle }]}>BRIGHTNESS</Text>
-          <View style={[styles.card, { backgroundColor: colors.surface }]}>
-            <View style={styles.settingHeader}>
-              <Text style={[styles.label, { color: colors.text }]}>Page brightness</Text>
-              <Text style={[styles.value, { color: colors.accent }]}>{Math.round(preferences.brightness * 100)}%</Text>
-            </View>
-            <Slider
-              accessibilityLabel="Page brightness"
-              minimumValue={MIN_READER_BRIGHTNESS}
-              maximumValue={1}
-              step={0.05}
-              value={preferences.brightness}
-              onValueChange={(brightness) => setPreferences((current) => ({ ...current, brightness }))}
-              onSlidingComplete={(brightness) => updatePreferences({ ...preferences, brightness })}
-              minimumTrackTintColor={colors.accent}
-              maximumTrackTintColor={colors.surfaceMuted}
-              thumbTintColor={colors.accent}
-            />
-            <View style={styles.sliderLabels}>
-              <Text style={[styles.hint, { color: colors.subtle }]}>Dim</Text>
-              <Text style={[styles.hint, { color: colors.subtle }]}>Bright</Text>
-            </View>
-          </View>
         </ScrollView>
       )}
     </SafeAreaView>
@@ -217,13 +218,15 @@ const styles = StyleSheet.create({
   loading: { flex: 1, alignItems: 'center', justifyContent: 'center' },
   content: { paddingBottom: 28 },
   section: { fontFamily: APP_FONT.bold, fontSize: 11, letterSpacing: 1.6, marginBottom: 11, marginLeft: 3, marginTop: 14 },
-  card: { paddingTop: 15, paddingBottom: 9 },
+  card: { paddingTop: 15, paddingBottom: 16, marginBottom: 8 },
   settingHeader: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
   label: { fontFamily: APP_FONT.semibold, fontSize: 16 },
   value: { fontFamily: APP_FONT.semibold, fontSize: 13 },
-  sliderLabels: { flexDirection: 'row', justifyContent: 'space-between', marginTop: -5 },
+  sliderLabels: { flexDirection: 'row', justifyContent: 'space-between', marginTop: 3 },
   hint: { fontFamily: APP_FONT.regular, fontSize: 11 },
-  themeCarousel: { gap: 11, paddingVertical: 2, paddingHorizontal: 1 },
+  themeHeading: { flexDirection: 'row', alignItems: 'center', justifyContent: 'space-between' },
+  carouselHint: { flexDirection: 'row', alignItems: 'center', gap: 1, marginBottom: 11, marginTop: 14 },
+  themeCarousel: { gap: 11, paddingVertical: 2, paddingHorizontal: 1, paddingBottom: 10 },
   themeCard: { width: 116, height: 91, padding: 11, justifyContent: 'space-between' },
   themeSample: { fontFamily: APP_FONT.semibold, fontSize: 28 },
   themeLabel: { fontFamily: APP_FONT.semibold, fontSize: 12 },

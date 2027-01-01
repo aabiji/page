@@ -17,7 +17,15 @@ import { LibraryScreen } from './src/screens/LibraryScreen';
 import { ReaderScreen } from './src/screens/ReaderScreen';
 import { ReaderSettingsScreen } from './src/screens/ReaderSettingsScreen';
 import { SetupScreen } from './src/screens/SetupScreen';
-import { loadBookLocation, loadBooksFolders, loadProgress, markBookOpened, saveBooksFolders } from './src/storage';
+import {
+  loadBookLocation,
+  loadBookMetadata,
+  loadBooksFolders,
+  loadProgress,
+  markBookOpened,
+  saveBookProgress,
+  saveBooksFolders,
+} from './src/storage';
 import type { Book, Screen } from './src/types';
 
 export default function App() {
@@ -107,13 +115,20 @@ export default function App() {
 
   const openBook = async (book: Book) => {
     try {
-      const [progress, location] = await Promise.all([loadProgress(book.uri), loadBookLocation(book.uri)]);
+      const [progress, location, metadata] = await Promise.all([
+        loadProgress(book.uri),
+        loadBookLocation(book.uri),
+        loadBookMetadata(book),
+      ]);
       await markBookOpened(book.uri).catch((error: unknown) => {
         console.warn('Could not update recent books.', error);
       });
-      setReaderPage(Math.max(1, Math.round(location?.page ?? progress[book.uri] ?? 1)));
+      const savedPage = book.format === 'pdf'
+        ? progress[book.uri] ?? location?.page ?? 1
+        : location?.page ?? progress[book.uri] ?? 1;
+      setReaderPage(Math.max(1, Math.round(savedPage)));
       setReaderHref(location?.href);
-      setScreen({ name: 'reader', book });
+      setScreen({ name: 'reader', book: { ...book, ...metadata } });
     } catch (error) {
       console.warn('Could not load reading progress.', error);
       Alert.alert('Could not open book', 'Please try opening this book again.');
@@ -151,7 +166,15 @@ export default function App() {
             onBack={() => setScreen({ name: 'library' })}
             onOutline={(outline) => setScreen({ name: 'outline', book: screen.book, outline })}
             onSettings={() => setScreen({ name: 'readerSettings', book: screen.book })}
-            onPageChange={setReaderPage}
+            onPageChange={(page) => {
+              setReaderPage(page);
+              if (screen.book.format === 'pdf') {
+                void saveBookProgress(screen.book.uri, page).catch((error: unknown) => {
+                  console.warn('Could not save PDF reading position.', error);
+                  Alert.alert('Progress not saved', 'Page could not save your latest reading position.');
+                });
+              }
+            }}
             onLocationChange={setReaderHref}
             onSystemBarsVisibilityChange={setReaderSystemBarsVisible}
           />

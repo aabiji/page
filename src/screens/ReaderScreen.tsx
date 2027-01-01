@@ -29,6 +29,7 @@ import {
   copyBookToCache,
   loadChapterPageCounts,
   loadPdfPageCount,
+  saveBookProgressPercent,
   saveBookLocation,
   saveChapterPageCount,
   savePdfPageCount,
@@ -74,6 +75,21 @@ function bookPageNumber(counts: number[], index: number, localPage: number): num
   return counts.slice(0, index).reduce((total, count) => total + Math.max(count, 1), 0) + localPage;
 }
 
+function estimatedChapterPageCount(chapter: BookChapter): number {
+  return Math.max(1, Math.ceil(chapter.weight / 1800));
+}
+
+function resolvedChapterPageCounts(chapters: BookChapter[], measuredCounts: number[]): number[] {
+  return chapters.map((chapter, index) => measuredCounts[index] || estimatedChapterPageCount(chapter));
+}
+
+function bookProgressAtPage(chapters: BookChapter[], counts: number[], index: number, page: number): number {
+  const pageCounts = resolvedChapterPageCounts(chapters, counts);
+  const totalPages = pageCounts.reduce((total, count) => total + count, 0);
+  if (!totalPages) return 0;
+  return (bookPageNumber(pageCounts, index, page) - 1) / Math.max(1, totalPages - 1);
+}
+
 function flattenPdfOutline(items: TableContent[], level = 0): OutlineItem[] {
   return items.flatMap((item) => [
     {
@@ -81,11 +97,11 @@ function flattenPdfOutline(items: TableContent[], level = 0): OutlineItem[] {
       page: item.pageIdx < 0 ? 0 : item.pageIdx + 1,
       level,
     },
-    ...flattenPdfOutline(item.children, level + 1),
+    ...flattenPdfOutline(item.children ?? [], level + 1),
   ]);
 }
 
-// This screen owns page controls; book content is rendered by a chapter-sized WebView.
+// The reader owns page controls; text chapters render in a paginated WebView.
 type Props = {
   book: Book;
   initialPage: number;
@@ -111,7 +127,6 @@ export function ReaderScreen({
   const insets = useSafeAreaInsets();
   const { width: windowWidth, height: windowHeight } = useWindowDimensions();
   const webViewRef = useRef<WebView>(null);
-  const pdfRef = useRef<Pdf>(null);
   const openingPage = useRef(initialPage).current;
   const chapterNeedsReveal = useRef(true);
   const pageOpacity = useRef(new Animated.Value(0)).current;
@@ -128,6 +143,7 @@ export function ReaderScreen({
   const previousNavigationRequest = useRef(navigationRequest);
   const pageRef = useRef(openingPage);
   const [page, setPage] = useState(openingPage);
+  const [pdfRequestedPage, setPdfRequestedPage] = useState(openingPage);
   const [pageCount, setPageCount] = useState(1);
   const [cachedBookPath, setCachedBookPath] = useState<string | null>(null);
   const [chapterIndex, setChapterIndex] = useState(0);
@@ -232,10 +248,14 @@ export function ReaderScreen({
         const savedPage = counts[index] > 0
           ? Math.max(1, Math.min(Math.round(value), counts[index]))
           : Math.max(1, Math.round(value));
+        const saves: Promise<void>[] = [
+          saveBookProgressPercent(book.uri, bookProgressAtPage(chapters, counts, index, savedPage)),
+        ];
         if (counts.slice(0, index).every((count) => count > 0)) {
-          await saveBookProgress(book.uri, bookPageNumber(counts, index, savedPage));
+          saves.push(saveBookProgress(book.uri, bookPageNumber(counts, index, savedPage)));
         }
-        if (href) await saveBookLocation(book.uri, href, savedPage);
+        if (href) saves.push(saveBookLocation(book.uri, href, savedPage));
+        await Promise.all(saves);
       });
     progressSave.current = save;
     try {
@@ -244,13 +264,16 @@ export function ReaderScreen({
       console.warn('Could not save reading progress.', error);
       Alert.alert('Progress not saved', 'Page could not save your latest reading position.');
     }
-  }, [book.uri]);
+  }, [book.uri, chapters]);
 
   const persistPdfPosition = useCallback((value: number) => {
     const pageNumber = Math.max(1, Math.round(value));
+    const pageProgress = pdfPageCountRef.current > 1
+      ? (pageNumber - 1) / (pdfPageCountRef.current - 1)
+      : 0;
     void Promise.all([
-      saveBookProgress(book.uri, pageNumber),
       saveBookLocation(book.uri, '', pageNumber),
+      saveBookProgressPercent(book.uri, pageProgress),
     ]).catch((error: unknown) => {
       console.warn('Could not save PDF reading position.', error);
       Alert.alert('Progress not saved', 'Page could not save your latest reading position.');
@@ -471,7 +494,7 @@ export function ReaderScreen({
       const targetPage = Math.max(1, Math.min(initialPage, pdfPageCount));
       pageRef.current = targetPage;
       setPage(targetPage);
-      pdfRef.current?.setPage(targetPage);
+      setPdfRequestedPage(targetPage);
       return;
     }
 
@@ -503,38 +526,28 @@ export function ReaderScreen({
     }
   }, [chapterIndex, openChapter, pageCount, showPage]);
 
-  const chapterWeights = chapters.map((chapter) => Math.max(1, chapter.weight));
-  const totalBookWeight = chapterWeights.reduce((total, weight) => total + weight, 0);
-  const currentChapterWeight = chapterWeights[chapterIndex] ?? 1;
-  const currentChapterPages = chapterPages.current[chapterIndex] > 0
-    ? chapterPages.current[chapterIndex]
-    : Math.max(1, Math.ceil(currentChapterWeight / 1800));
-  const chapterProgress = currentChapterPages > 1
-    ? Math.max(0, Math.min(1, (page - 1) / (currentChapterPages - 1)))
-    : chapterIndex === chapters.length - 1 ? 1 : 0;
-  const bookProgress = totalBookWeight > 0
-    ? (chapterWeights.slice(0, chapterIndex).reduce((total, weight) => total + weight, 0) +
-      currentChapterWeight * chapterProgress) / totalBookWeight
-    : 0;
+  const bookProgress = bookProgressAtPage(chapters, chapterPages.current, chapterIndex, page);
   const seekBookProgress = useCallback((value: number) => {
-    if (chapters.length === 0 || totalBookWeight === 0) return;
-    const target = Math.max(0, Math.min(1, value)) * totalBookWeight;
+    const pageCounts = resolvedChapterPageCounts(chapters, chapterPages.current);
+    const totalPages = pageCounts.reduce((total, count) => total + count, 0);
+    if (!totalPages) return;
+    const targetBookPage = 1 + Math.round(
+      Math.max(0, Math.min(1, value)) * Math.max(0, totalPages - 1),
+    );
     let offset = 0;
     let index = chapters.length - 1;
-    for (let candidate = 0; candidate < chapterWeights.length; candidate++) {
-      const nextOffset = offset + chapterWeights[candidate];
-      if (target < nextOffset || candidate === chapterWeights.length - 1) {
+    for (let candidate = 0; candidate < pageCounts.length; candidate++) {
+      const nextOffset = offset + pageCounts[candidate];
+      if (targetBookPage <= nextOffset || candidate === pageCounts.length - 1) {
         index = candidate;
         break;
       }
       offset = nextOffset;
     }
-    const chapterFraction = Math.max(0, Math.min(1, (target - offset) / chapterWeights[index]));
-    const estimatedPages = chapterPages.current[index] || Math.max(1, Math.ceil(chapterWeights[index] / 1800));
-    const targetPage = 1 + Math.round(chapterFraction * Math.max(0, estimatedPages - 1));
-    if (index === chapterIndexRef.current) showPage(targetPage, chapterPages.current[index] || estimatedPages, true);
+    const targetPage = targetBookPage - offset;
+    if (index === chapterIndexRef.current) showPage(targetPage, pageCounts[index], true);
     else openChapter(index, targetPage);
-  }, [chapterWeights, chapters.length, openChapter, showPage, totalBookWeight]);
+  }, [chapters, openChapter, showPage]);
 
   const onTextMessage = useCallback((event: { nativeEvent: { data: string } }) => {
     try {
@@ -621,16 +634,14 @@ export function ReaderScreen({
   const readerAvailable = book.format === 'pdf'
     ? !!cachedBookPath && !pdfError
     : !!currentChapter;
-  const progressPercent = Math.round(bookProgress * 100);
-  const previousChapterCountsKnown = chapterPages.current
-    .slice(0, chapterIndex)
-    .every((count) => count > 0);
-  const currentBookPage = chapters.length && previousChapterCountsKnown
-    ? bookPageNumber(chapterPages.current, chapterIndex, page)
+  const bookPageCounts = resolvedChapterPageCounts(chapters, chapterPages.current);
+  const currentBookPage = chapters.length
+    ? bookPageNumber(bookPageCounts, chapterIndex, page)
     : page;
-  const totalBookPages = chapters.length && chapterPages.current.every((count) => count > 0)
-    ? chapterPages.current.reduce((total, count) => total + count, 0)
-    : null;
+  const totalBookPages = bookPageCounts.reduce((total, count) => total + count, 0);
+  const displayedPdfPage = book.format === 'pdf' && progressSliderValue !== null
+    ? Math.max(1, Math.min(pdfPageCount, Math.round(progressSliderValue) + 1))
+    : page;
   return (
     <View
       pointerEvents={active ? 'auto' : 'none'}
@@ -646,13 +657,12 @@ export function ReaderScreen({
         <View style={[styles.pdfArea, { top: 0, bottom: 0, backgroundColor: readerTheme.background }]}>
           {cachedBookPath && !pdfError ? (
             <Pdf
-              ref={pdfRef}
               style={[styles.pdfViewer, { backgroundColor: readerTheme.background }]}
               progressContainerStyle={{ backgroundColor: readerTheme.background }}
               source={pdfSource}
-              page={Math.max(1, openingPage)}
+              page={pdfRequestedPage}
               horizontal={false}
-              enablePaging={false}
+              enablePaging
               enableAntialiasing
               fitPolicy={0}
               spacing={0}
@@ -660,10 +670,10 @@ export function ReaderScreen({
                 pdfLoadedRef.current = true;
                 updatePdfPageCount(count);
                 setOutline(flattenPdfOutline(contents ?? []));
-                const startPage = Math.max(1, Math.min(openingPage, count));
+                const startPage = Math.max(1, Math.min(pdfRequestedPage, count));
                 setPage(startPage);
                 pageRef.current = startPage;
-                if (startPage !== openingPage) pdfRef.current?.setPage(startPage);
+                if (startPage !== pdfRequestedPage) setPdfRequestedPage(startPage);
                 onPageChange(startPage);
                 persistPdfPosition(startPage);
               }}
@@ -762,64 +772,63 @@ export function ReaderScreen({
               <ArrowLeft size={23} color={colors.textSecondary} />
             </Pressable>
             <Text style={[styles.bookTitle, { color: colors.text }]} numberOfLines={1}>{book.title}</Text>
+            <Pressable
+              accessibilityLabel="Book outline"
+              onPress={() => onOutline(outline)}
+              style={({ pressed }) => [styles.topButton, pressed && { backgroundColor: colors.surfaceMuted }]}
+            >
+              <List size={20} color={colors.textSecondary} />
+            </Pressable>
+            <Pressable
+              accessibilityLabel="Reader settings"
+              onPress={onSettings}
+              style={({ pressed }) => [styles.topButton, pressed && { backgroundColor: colors.surfaceMuted }]}
+            >
+              <Settings size={20} color={colors.textSecondary} />
+            </Pressable>
           </View>
           {readerAvailable && (
             <View style={[styles.bottomBar, { height: bottomHeight, paddingBottom: insets.bottom, backgroundColor: colors.surface }]}>
-              <Text
-                accessibilityLabel={`Current page ${book.format === 'pdf' ? page : currentBookPage}`}
-                style={[styles.currentPage, { color: colors.textSecondary }]}
-              >
-                {book.format === 'pdf' ? page : currentBookPage}
-              </Text>
-              <Slider
-                accessibilityLabel={book.format === 'pdf' ? 'PDF progress' : 'Book progress'}
-                style={styles.progressSlider}
-                minimumValue={0}
-                maximumValue={book.format === 'pdf' ? Math.max(1, pdfPageCount - 1) : 1000}
-                step={1}
-                value={progressSliderValue ?? (book.format === 'pdf'
-                  ? page - 1
-                  : progressPercent * 10)}
-                onValueChange={setProgressSliderValue}
-                onSlidingComplete={(value) => {
-                  setProgressSliderValue(null);
-                  if (book.format === 'pdf') {
-                    const targetPage = 1 + Math.round(value);
-                    setPage(targetPage);
-                    pageRef.current = targetPage;
-                    pdfRef.current?.setPage(targetPage);
-                  } else {
-                    seekBookProgress(value / 1000);
-                  }
-                }}
-                disabled={book.format === 'pdf' && pdfPageCount <= 1}
-                minimumTrackTintColor={colors.accent}
-                maximumTrackTintColor={colors.surfaceMuted}
-                thumbTintColor={colors.accent}
-              />
-              <Text
-                accessibilityLabel={`Total pages ${book.format === 'pdf' ? pdfPageCount : totalBookPages ?? 'still counting'}`}
-                style={[styles.totalPageCount, { color: colors.textSecondary }]}
-              >
-                {book.format === 'pdf'
-                  ? pdfPageCount
-                  : totalBookPages ?? '…'}
-              </Text>
-              <View style={styles.bottomActions}>
-                <Pressable
-                  accessibilityLabel="Book outline"
-                  onPress={() => onOutline(outline)}
-                  style={({ pressed }) => [styles.actionButton, pressed && { backgroundColor: colors.surfaceMuted }]}
+              <View style={styles.progressControl}>
+                <Text
+                  accessibilityLabel={`Current page ${book.format === 'pdf' ? displayedPdfPage : currentBookPage}`}
+                  style={[styles.currentPage, { color: colors.textSecondary }]}
                 >
-                  <List size={20} color={colors.textSecondary} />
-                </Pressable>
-                <Pressable
-                  accessibilityLabel="Reader settings"
-                  onPress={onSettings}
-                  style={({ pressed }) => [styles.actionButton, pressed && { backgroundColor: colors.surfaceMuted }]}
+                  {book.format === 'pdf' ? displayedPdfPage : currentBookPage}
+                </Text>
+                <Slider
+                  accessibilityLabel={book.format === 'pdf' ? 'PDF progress' : 'Book progress'}
+                  style={styles.progressSlider}
+                  minimumValue={0}
+                  maximumValue={book.format === 'pdf' ? Math.max(1, pdfPageCount - 1) : 1000}
+                  step={1}
+                  value={progressSliderValue ?? (book.format === 'pdf'
+                    ? page - 1
+                    : bookProgress * 1000)}
+                  onValueChange={setProgressSliderValue}
+                  onSlidingComplete={(value) => {
+                    setProgressSliderValue(null);
+                    if (book.format === 'pdf') {
+                      const targetPage = 1 + Math.round(value);
+                      setPage(targetPage);
+                      pageRef.current = targetPage;
+                      setPdfRequestedPage(targetPage);
+                      persistPdfPosition(targetPage);
+                    } else {
+                      seekBookProgress(value / 1000);
+                    }
+                  }}
+                  disabled={book.format === 'pdf' && pdfPageCount <= 1}
+                  minimumTrackTintColor={colors.accent}
+                  maximumTrackTintColor={colors.surfaceMuted}
+                  thumbTintColor={colors.accent}
+                />
+                <Text
+                  accessibilityLabel={`Total pages ${book.format === 'pdf' ? pdfPageCount : totalBookPages}`}
+                  style={[styles.totalPageCount, { color: colors.textSecondary }]}
                 >
-                  <Settings size={20} color={colors.textSecondary} />
-                </Pressable>
+                  {book.format === 'pdf' ? pdfPageCount : totalBookPages}
+                </Text>
               </View>
             </View>
           )}
@@ -843,10 +852,9 @@ const styles = StyleSheet.create({
   topBar: { position: 'absolute', top: 0, left: 0, right: 0, paddingHorizontal: 13, flexDirection: 'row', alignItems: 'center' },
   topButton: { width: 40, height: 40, justifyContent: 'center', alignItems: 'center' },
   bookTitle: { flex: 1, fontFamily: APP_FONT.semibold, fontSize: 16, textAlign: 'center', marginHorizontal: 8 },
-  actionButton: { width: 37, height: 40, justifyContent: 'center', alignItems: 'center' },
-  bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 2, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 6 },
-  bottomActions: { flexDirection: 'row', alignItems: 'center' },
-  progressSlider: { flex: 1, height: 40, marginHorizontal: 3 },
-  currentPage: { width: 26, textAlign: 'left', fontFamily: APP_FONT.regular, fontSize: 12, fontVariant: ['tabular-nums'] },
-  totalPageCount: { width: 36, textAlign: 'right', fontFamily: APP_FONT.regular, fontSize: 12, fontVariant: ['tabular-nums'] },
+  bottomBar: { position: 'absolute', left: 0, right: 0, bottom: 0, zIndex: 2, flexDirection: 'row', alignItems: 'center', paddingHorizontal: 20 },
+  progressControl: { flex: 1, minWidth: 0, flexDirection: 'row', alignItems: 'center' },
+  progressSlider: { flex: 1, minWidth: 0, height: 40, marginHorizontal: -8 },
+  currentPage: { minWidth: 32, textAlign: 'right', fontFamily: APP_FONT.regular, fontSize: 12, fontVariant: ['tabular-nums'] },
+  totalPageCount: { minWidth: 32, textAlign: 'left', fontFamily: APP_FONT.regular, fontSize: 12, fontVariant: ['tabular-nums'] },
 });

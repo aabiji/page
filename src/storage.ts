@@ -1,11 +1,12 @@
 import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as FileSystem from 'expo-file-system/legacy';
-import { cacheKey, readEpubCover } from './bookContent';
+import { cacheKey, readEpubCover, readEpubMetadata, type EpubMetadata } from './bookContent';
 import type { Book } from './types';
 
 const FOLDERS_KEY = 'page.booksFolders';
 const LEGACY_FOLDER_KEY = 'page.booksFolder';
 const PROGRESS_KEY = 'page.readingProgress';
+const PROGRESS_PERCENT_KEY = 'page.readingProgressPercent';
 const LOCATION_KEY = 'page.readingLocations';
 const LAST_OPENED_KEY = 'page.lastOpenedBooks';
 const PAGE_COUNTS_KEY = 'page.chapterPageCounts';
@@ -15,6 +16,8 @@ const booksByFolder = new Map<string, Book[]>();
 const coverLoads = new Map<string, Promise<string | undefined>>();
 const coverPaths = new Map<string, string>();
 const bookWriteQueues = new Map<string, Promise<void>>();
+const bookMetadata = new Map<string, EpubMetadata>();
+const metadataLoads = new Map<string, Promise<EpubMetadata>>();
 let lastOpenedBooks: Record<string, number> | null = null;
 let refreshedCopyId = 0;
 export async function loadBooksFolders(): Promise<string[]> {
@@ -94,7 +97,7 @@ async function listFolderBooks(folderUri: string): Promise<Book[]> {
   const entries = await FileSystem.StorageAccessFramework.readDirectoryAsync(folderUri);
   const previousBooks = new Map((booksByFolder.get(folderUri) ?? []).map((book) => [book.uri, book]));
   const books = entries
-    .map((uri) => {
+    .map((uri): Book | null => {
       const decoded = decodeURIComponent(uri.split('/').pop() ?? uri);
       const filename = (decoded.split(':').pop() ?? decoded).split('/').pop() ?? decoded;
       const extension = filename.split('.').pop()?.toLowerCase();
@@ -102,7 +105,8 @@ async function listFolderBooks(folderUri: string): Promise<Book[]> {
       return {
         ...previousBooks.get(uri),
         uri,
-        title: filename.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '),
+        title: bookMetadata.get(uri)?.title ?? filename.replace(/\.[^.]+$/, '').replace(/[_-]+/g, ' '),
+        ...(bookMetadata.get(uri)?.author ? { author: bookMetadata.get(uri)?.author } : {}),
         format: extension as Book['format'],
       };
     })
@@ -191,12 +195,61 @@ export async function loadProgress(uri?: string): Promise<Record<string, number>
   return {};
 }
 
+export async function loadReadingProgressPercent(): Promise<Record<string, number>> {
+  const stored = await AsyncStorage.getItem(PROGRESS_PERCENT_KEY);
+  if (!stored) return {};
+  try {
+    const parsed: unknown = JSON.parse(stored);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const progress: Record<string, number> = {};
+      for (const [uri, value] of Object.entries(parsed)) {
+        if (typeof value === 'number' && Number.isFinite(value)) {
+          progress[uri] = Math.max(0, Math.min(1, value));
+        }
+      }
+      return progress;
+    }
+  } catch (error) {
+    console.warn('Could not read saved reading percentages.', error);
+  }
+  return {};
+}
+
+export async function saveBookProgressPercent(uri: string, progressPercent: number): Promise<void> {
+  if (!Number.isFinite(progressPercent)) throw new Error('Reading progress must be a finite number.');
+  return queueBookWrite(uri, async () => {
+    const progress = await loadReadingProgressPercent();
+    progress[uri] = Math.max(0, Math.min(1, progressPercent));
+    await AsyncStorage.setItem(PROGRESS_PERCENT_KEY, JSON.stringify(progress));
+  });
+}
+
 export async function saveBookProgress(uri: string, page: number): Promise<void> {
   return queueBookWrite(uri, async () => {
     const progress = await loadProgress();
     progress[uri] = page;
     await AsyncStorage.setItem(PROGRESS_KEY, JSON.stringify(progress));
   });
+}
+
+export async function loadBookMetadata(book: Book): Promise<EpubMetadata> {
+  if (book.format !== 'epub') return {};
+  const cachedMetadata = bookMetadata.get(book.uri);
+  if (cachedMetadata) return cachedMetadata;
+  const pending = metadataLoads.get(book.uri);
+  if (pending) return pending;
+  const load = (async () => {
+    const path = await copyBookToCache(book);
+    const metadata = await readEpubMetadata(path);
+    bookMetadata.set(book.uri, metadata);
+    for (const books of booksByFolder.values()) {
+      const cachedBook = books.find((item) => item.uri === book.uri);
+      if (cachedBook) Object.assign(cachedBook, metadata);
+    }
+    return metadata;
+  })().finally(() => metadataLoads.delete(book.uri));
+  metadataLoads.set(book.uri, load);
+  return load;
 }
 
 export async function loadBookLocation(uri: string): Promise<{ href: string; page: number } | null> {
